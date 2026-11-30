@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"zk/tools/common"
 	"zk/tools/database"
 
@@ -27,17 +28,27 @@ type Question struct {
 	Answer      string
 }
 
-var db *gorm.DB
+var (
+	dbOnce sync.Once
+	db     *gorm.DB
+)
 
-func init() {
-	db = database.DbName("db_kaopei")
+// getDB 懒加载 db_kaopei 连接：
+// 只在真正执行查询时才建立连接，避免仅 import 本包就触发远程连库（连不上会 panic）
+func getDB() *gorm.DB {
+	dbOnce.Do(func() {
+		db = database.DbName("db_kaopei")
+	})
+
+	return db
 }
 
 func Process(isAnswer bool) {
+	conn := getDB()
 
 	var results []Question
 	var sum int
-	result := db.Table("x_question").FindInBatches(&results, 1000, func(tx *gorm.DB, batch int) error {
+	result := conn.Table("x_question").FindInBatches(&results, 1000, func(tx *gorm.DB, batch int) error {
 
 		sum = sum + len(results)
 		for _, question := range results {
@@ -163,6 +174,7 @@ func FindAnswer(xquestion Question) string {
 	}
 	var qi QuestionInfo
 
+	db := getDB()
 	db.Table("question").Where("id=?", qid).First(&qi)
 
 	type OptionsItem struct {
