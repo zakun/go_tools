@@ -35,7 +35,7 @@ var impQuestionCmd = &cobra.Command{
 			return fmt.Errorf("--db 不能为空，需指定 my.ini 中的配置段名")
 		}
 		if !config.Conf.HasSection(impDB) {
-			return fmt.Errorf("my.ini 中不存在配置段 %q，请检查 --db（如 db_default / db_kaopei / db_local）", impDB)
+			return fmt.Errorf("my.ini 中不存在配置段 %q，请检查 --db（如 db_local）", impDB)
 		}
 
 		info, err := os.Stat(impDir)
@@ -53,7 +53,7 @@ var impQuestionCmd = &cobra.Command{
 }
 
 func init() {
-	impQuestionCmd.Flags().StringVar(&impDB, "db", "db_default", "数据库配置段名（my.ini 中的 section），默认 db_default")
+	impQuestionCmd.Flags().StringVar(&impDB, "db", "db_local", "数据库配置段名（my.ini 中的 section），默认 db_local")
 	impQuestionCmd.Flags().StringVar(&impDir, "dir", "./runtime/xlsx", "存放科目 Excel 的目录（每个 .xlsx 文件名即科目名）")
 
 	rootCmd.AddCommand(impQuestionCmd)

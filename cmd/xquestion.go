@@ -30,7 +30,7 @@ var xquestionCmd = &cobra.Command{
 			return fmt.Errorf("--db 不能为空，需指定 my.ini 中的配置段名")
 		}
 		if !config.Conf.HasSection(dbName) {
-			return fmt.Errorf("my.ini 中不存在配置段 %q，请检查 --db（如 db_default / db_kaopei / db_local）", dbName)
+			return fmt.Errorf("my.ini 中不存在配置段 %q，请检查 --db（如 db_local）", dbName)
 		}
 
 		logger.Info("x-question start, db=%v, answer=%v", dbName, answer)
@@ -42,7 +42,7 @@ var xquestionCmd = &cobra.Command{
 func init() {
 
 	xquestionCmd.Flags().BoolVarP(&answer, "answer", "t", false, "查找试题答案")
-	xquestionCmd.Flags().StringVar(&dbName, "db", "db_kaopei", "数据库配置段名（my.ini 中的 section），默认 db_kaopei")
+	xquestionCmd.Flags().StringVar(&dbName, "db", "db_local", "数据库配置段名（my.ini 中的 section），默认 db_local")
 
 	rootCmd.AddCommand(xquestionCmd)
 

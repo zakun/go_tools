@@ -2,3 +2,6 @@ runtime
 
 # 编译产物
 *.exe
+
+# 本地配置（含数据库账号密码），模板见 my.example.ini
+my.ini
