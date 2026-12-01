@@ -1,1 +1,4 @@
 runtime
+
+# 编译产物
+*.exe
