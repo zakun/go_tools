@@ -25,12 +25,16 @@ var (
 
 // 职导狮导题，导题前删除对应科目下所有旧题
 type CMD_ZDS_QSP struct {
-	Name string
+	Name   string
+	DBName string
+	Dir    string
 }
 
-func NewCMD_ZDS_QSP(name string) *CMD_ZDS_QSP {
+func NewCMD_ZDS_QSP(name, dbName, dir string) *CMD_ZDS_QSP {
 	return &CMD_ZDS_QSP{
-		Name: name,
+		Name:   name,
+		DBName: dbName,
+		Dir:    dir,
 	}
 }
 
@@ -39,10 +43,14 @@ func (c CMD_ZDS_QSP) GetName() string {
 }
 
 func (c CMD_ZDS_QSP) Run() {
-	workdir := "./runtime/xlsx"
+	workdir := c.Dir
+	if workdir == "" {
+		workdir = "./runtime/xlsx"
+	}
 
 	starttime := time.Now()
 	common.Info("===startime %v===", starttime.Format("2006-01-02 15:04:05"))
+	common.Info("===db: %v, workdir: %v===", c.DBName, workdir)
 	go func(path string) {
 		defer close(CResult)
 
@@ -56,7 +64,7 @@ func (c CMD_ZDS_QSP) Run() {
 			if ext == ".xlsx" {
 				no++
 
-				qf := NewQuestionFile(path)
+				qf := NewQuestionFile(path, c.DBName)
 				qf.SetFileNo(no)
 
 				info, err := qf.HandleFile()
@@ -81,7 +89,7 @@ func (c CMD_ZDS_QSP) Run() {
 
 	for result := range CResult {
 		common.Info("%d#, 科目：%s, 文件：%s, 试题：%d", result.XFile.FileNo, result.SubjectKey, result.XFile.Name, len(result.Data))
-		// BatchInsertData(result.Data, 100)
+		// BatchInsertData(result.Data, 100, c.DBName)
 	}
 
 	endtime := time.Now()

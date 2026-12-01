@@ -12,23 +12,50 @@ Copyright © 2024 NAME HERE <EMAIL ADDRESS>
 package cmd
 
 import (
+	"fmt"
+	"os"
+	"zk/tools/config"
 	"zk/tools/import_question"
 
 	"github.com/spf13/cobra"
 )
 
 // impQuestionCmd represents the impQuestion command
+var (
+	impDB  string
+	impDir string
+)
+
 var impQuestionCmd = &cobra.Command{
 	Use:   "imp-question",
 	Short: "职导狮导题",
 	Long:  ``,
-	Run: func(cmd *cobra.Command, args []string) {
-		imp := import_question.NewCMD_ZDS_QSP("ZDS_IMP_QUESTION")
+	RunE: func(cmd *cobra.Command, args []string) error {
+		if impDB == "" {
+			return fmt.Errorf("--db 不能为空，需指定 my.ini 中的配置段名")
+		}
+		if !config.Conf.HasSection(impDB) {
+			return fmt.Errorf("my.ini 中不存在配置段 %q，请检查 --db（如 db_default / db_kaopei / db_local）", impDB)
+		}
+
+		info, err := os.Stat(impDir)
+		if err != nil {
+			return fmt.Errorf("数据目录不可用: %w", err)
+		}
+		if !info.IsDir() {
+			return fmt.Errorf("--dir 需要指向目录，当前是文件: %v", impDir)
+		}
+
+		imp := import_question.NewCMD_ZDS_QSP("ZDS_IMP_QUESTION", impDB, impDir)
 		imp.Run()
+		return nil
 	},
 }
 
 func init() {
+	impQuestionCmd.Flags().StringVar(&impDB, "db", "db_default", "数据库配置段名（my.ini 中的 section），默认 db_default")
+	impQuestionCmd.Flags().StringVar(&impDir, "dir", "./runtime/xlsx", "存放科目 Excel 的目录（每个 .xlsx 文件名即科目名）")
+
 	rootCmd.AddCommand(impQuestionCmd)
 
 	// Here you will define your flags and configuration settings.

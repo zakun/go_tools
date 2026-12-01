@@ -25,6 +25,7 @@ var (
 type QuestionFile struct {
 	Name   string
 	FileNo int
+	DBName string
 }
 
 type OptionItme struct {
@@ -38,9 +39,10 @@ type FileData struct {
 	Data       []models.Question
 }
 
-func NewQuestionFile(name string) *QuestionFile {
+func NewQuestionFile(name, dbName string) *QuestionFile {
 	return &QuestionFile{
-		Name: name,
+		Name:   name,
+		DBName: dbName,
 	}
 }
 
@@ -50,7 +52,7 @@ func (qf *QuestionFile) SetFileNo(num int) {
 
 func (qf *QuestionFile) HandleFile() (*FileData, error) {
 	// 检查科目是否存在
-	subjectKey, err := GetSubjectKey(qf.Name)
+	subjectKey, err := GetSubjectKey(qf.Name, qf.DBName)
 	if errors.Is(err, ErrSubjectNotExist) {
 		return nil, ErrSubjectNotExist
 	}
@@ -68,11 +70,11 @@ func (qf *QuestionFile) HandleFile() (*FileData, error) {
 	return info, nil
 }
 
-func GetSubjectKey(path string) (string, error) {
+func GetSubjectKey(path, dbName string) (string, error) {
 	basename := filepath.Base(path)
 	name, _ := strings.CutSuffix(basename, ".xlsx")
 
-	db := database.Db("db_local")
+	db := database.Db(dbName)
 	type suject struct {
 		Id   uint64
 		Name string
@@ -210,8 +212,8 @@ func formatSingleQuestion(r []string) (*models.Question, error) {
 	return qs, nil
 }
 
-func BatchInsertData(qs []models.Question, size int) {
-	db := database.Db("db_local")
+func BatchInsertData(qs []models.Question, size int, dbName string) {
+	db := database.Db(dbName)
 
 	db.Table("question").CreateInBatches(qs, size)
 }
