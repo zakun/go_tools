@@ -1,8 +1,8 @@
 /*
  * @Author: qizk qizk@mail.open.com.cn
  * @Date: 2024-05-23 11:29:00
- * @LastEditors: qizk qizk@mail.open.com.cn
- * @LastEditTime: 2024-09-18 11:23:47
+ * @LastEditors: qizk qizk@lenovo.home.cn
+ * @LastEditTime: 2026-12-01 20:35:43
  * @FilePath: \helloworld\database\database.go
  * @Description: GORM 连接管理，按配置段名缓存连接池
  */
@@ -25,8 +25,8 @@ var (
 )
 
 // Db 返回默认库连接
-func Db() *gorm.DB {
-	return DbName("db_default")
+func Db(dbName string) *gorm.DB {
+	return DbName(dbName)
 }
 
 // DbName 返回指定配置段对应的连接，首次调用时建立并缓存

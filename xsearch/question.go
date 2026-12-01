@@ -35,16 +35,16 @@ var (
 
 // getDB 懒加载 db_kaopei 连接：
 // 只在真正执行查询时才建立连接，避免仅 import 本包就触发远程连库（连不上会 panic）
-func getDB() *gorm.DB {
+func getDB(dbName string) *gorm.DB {
 	dbOnce.Do(func() {
-		db = database.DbName("db_kaopei")
+		db = database.DbName(dbName)
 	})
 
 	return db
 }
 
-func Process(isAnswer bool) {
-	conn := getDB()
+func Process(isAnswer bool, dbName string) {
+	conn := getDB(dbName)
 
 	var results []Question
 	var sum int
@@ -174,7 +174,7 @@ func FindAnswer(xquestion Question) string {
 	}
 	var qi QuestionInfo
 
-	db := getDB()
+	db := getDB("db_local")
 	db.Table("question").Where("id=?", qid).First(&qi)
 
 	type OptionsItem struct {

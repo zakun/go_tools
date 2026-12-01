@@ -1,8 +1,8 @@
 /*
  * @Author: qizk qizk@mail.open.com.cn
  * @Date: 2024-09-18 10:52:13
- * @LastEditors: qizk qizk@mail.open.com.cn
- * @LastEditTime: 2024-09-18 13:27:50
+ * @LastEditors: qizk qizk@lenovo.home.cn
+ * @LastEditTime: 2026-12-01 16:49:35
  * @FilePath: \zk_tools\cmd\impQuestion.go
  * @Description: 这是默认设置,请设置`customMade`, 打开koroFileHeader查看配置 进行设置: https://github.com/OBKoro1/koro1FileHeader/wiki/%E9%85%8D%E7%BD%AE
  */
@@ -19,7 +19,7 @@ import (
 
 // impQuestionCmd represents the impQuestion command
 var impQuestionCmd = &cobra.Command{
-	Use:   "impQuestion",
+	Use:   "imp-question",
 	Short: "职导狮导题",
 	Long:  ``,
 	Run: func(cmd *cobra.Command, args []string) {

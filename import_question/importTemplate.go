@@ -72,7 +72,7 @@ func GetSubjectKey(path string) (string, error) {
 	basename := filepath.Base(path)
 	name, _ := strings.CutSuffix(basename, ".xlsx")
 
-	db := database.Db()
+	db := database.Db("db_local")
 	type suject struct {
 		Id   uint64
 		Name string
@@ -211,7 +211,7 @@ func formatSingleQuestion(r []string) (*models.Question, error) {
 }
 
 func BatchInsertData(qs []models.Question, size int) {
-	db := database.Db()
+	db := database.Db("db_local")
 
 	db.Table("question").CreateInBatches(qs, size)
 }
