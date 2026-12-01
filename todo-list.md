@@ -1,0 +1,161 @@
+# go_tools 待处理优化清单
+
+> 来源：2026-11-30 架构梳理；2026-12-01 二次复核（仓库清理、`--db/--dir` 已完成）。
+> 状态：`[x]` 已完成 / `[~]` 部分完成 / `[ ]` 待处理。
+
+## 进度概览
+
+| 状态 | 数量 | 条目 |
+|---|---|---|
+| `[x]` 已完成 | 6 | 1、2、3、4、18、19 |
+| `[~]` 部分完成 | 3 | 6、11、14 |
+| `[ ]` 待处理 | 10 | 5、7、8、9、10、12、13、15、16、17 |
+
+---
+
+## 需要优先处理的（按上手顺序）
+
+### 第一优先
+
+`imp-question` 已经端到端可用：按 `uid` + `from` 覆盖旧题后分批写入，实测 11079 条幂等（详见第 3、4 项）。
+剩下的第一优先只有一项：
+
+| 顺序 | 项 | 为什么现在做 |
+|---|---|---|
+| 1 | **5. panic 做错误控制流** | 48 个文件里只要有一行格式不对就整进程退出，且本次运行已解析/已写入的数据无人知晓；导库要能「跳过坏行继续」并汇总报错 |
+
+**配套**：`14` 里的 `--dry-run` 建议紧跟着做——在真正写库之前，先有个「只校验、报告会写入多少条、哪几行有问题」的开关，成本很低、收益很高。
+（`--batch` 已随第 3 项落地，`--dry-run` 仍待做。）
+
+### 第二优先：写得对、查得到问题
+
+| 顺序 | 项 | 说明 |
+|---|---|---|
+| 5 | **12. 测试覆盖不足** | `formatSingleQuestion` 的题型/选项/答案转换是最容易错的一段，写出脏数据后极难回滚，必须先有单测 |
+| 6 | **7. 日志实现有缺陷** | 现在每天跑都会生成日志，但句柄不关、`SetOutput` 并发不安全、`runtime/` 缺失静默失败；排障要靠它 |
+| 7 | **10. 模型定义不完整** | 写库前确认 `question` 表字段映射、`analysis`/`analyze` 是否重复、`from` 保留字处理 |
+| 8 | **9. FindAnswer 与事务连接不一致** | `x-question` 回填答案时的数据一致性，属正确性问题 |
+
+### 第三优先：可维护性，随时可做
+
+| 项 | 说明 |
+|---|---|
+| **8. `config.Get` 签名** | 一行改动（`...any` → `...string`），消除隐藏 panic |
+| **13. `Replace` 规则表重复** | 两处维护同一批正则，改的时候容易漏 |
+| **11. 仓库剩余生成物** | 只剩 `db_tables_sql.sql`、`subject_init.sql` 是否入库待定 |
+| **16. 无用变量/demo 残留** | `CQuestion`、`zk-test` 的 `name`/`echo` |
+| **17. README 为空** | 新环境上手成本高：命令、`my.ini`、Excel 模板列说明都缺 |
+| **15. 导入并发** | 当前串行足够跑 48 个文件（实测数秒），无性能压力，最后再说 |
+
+---
+
+## 已完成（仅记录，不再处理）
+
+| 项 | 位置 | 说明 |
+|---|---|---|
+| 数据库单例失效 | `database/database.go` | `db, err :=` 变量遮蔽导致每次新建连接池；改为按配置段 map 缓存 + 互斥锁，补 `Close()`、连接池参数，新增三个单测 |
+| xsearch 启动即连库 | `xsearch/question.go` | 包级 `init()` 连库改为调用时取连接，仅 import 不再触发远程连接 |
+| 配置路径写死 | `config/config.go` | `my.ini` 从当前目录向上查找 4 层，便于在子目录 / `go test` 下运行 |
+| 业务命令空跑 | `cmd/*` | `imp-question`、`x-question` 调用体已恢复（`46a062d`） |
+| 仓库清洁 | `.gitignore`、`.gitattributes` | `runtime/`（57 文件）、`*.exe`（2 个）、`my.ini` 全部移出版本库并推送；新增 `.gitattributes` 统一 LF；`68e6fbb` `fb77575` `288dc4a` |
+| 生产库密码 | `my.ini` | 删除 `db_default`/`db_kaopei` 废弃配置，改为提交 `my.example.ini` 模板；`--db` 默认值切到 `db_local` |
+| `getDB` 与 `sync.Once` 冲突 | `xsearch/question.go` | 去掉本包缓存，委托 `database.DbName`（已按库名缓存）；`FindAnswer` 改为接收 `dbName` |
+| 命令层硬编码库名 | `cmd/*`、`import_question/*` | 两个命令增加 `--db` 并校验配置段；库名贯通 `CMD_ZDS_QSP → QuestionFile → GetSubjectKey / BatchInsertData` |
+
+---
+
+## 详细条目
+
+### [x] 1. 生产库密码明文入库
+- 已完成（`288dc4a`）：删除废弃的 `db_default` / `db_kaopei` 配置段；`my.ini` 移出版本库并由 `.gitignore` 忽略；提交 `my.example.ini` 模板。
+- 历史遗留（可接受）：旧提交中仍有明文密码，云端账号已废弃；如需彻底清除再走 `git filter-repo`。
+
+### [x] 2. 两个业务命令是空跑
+- 已完成（`46a062d`）。
+
+### [x] 3. 导入流程不落库
+- 已完成：`Run()` 中调用 `BatchInsertData`，并按 `--batch`（默认 100）分批写入。
+- `BatchInsertData` 改为返回 `(写入条数, error)`，`CreateInBatches` 的错误不再被吞掉。
+- 实测：48 个文件、解析 11079 条、写入 11079 条、耗时约 11~13 秒（本机 MySQL）。
+
+### [x] 4. 「导入前删除旧题」未实现
+- 已完成：按 **`uid` + `from`** 删除，而不是按科目+题干逐题比对（后者需逐条比较，导入耗时不可接受）。
+- 语义：`uid` 与 `from` 一致即视为「上一次同批导入的数据」，所以同一批数据可以反复导入覆盖；
+  换一个 `--uid` 或 `--from` 就是新的一批，互不影响（实测 `uid=99/from=test-batch` 与 `uid=36` 并存）。
+- 实现：`DeleteImported(dbName, uid, source)`，`from` 为空时直接拒绝（防止误删全表）。
+- **时序**：删除动作延后到「确实有数据要写」的那一刻执行一次，避免解析全失败却先把旧数据清了。
+- 已知限制：删除与插入不在同一事务内，**并发跑两个导入进程**仍可能插入重复数据；单进程内已验证幂等。
+
+### [ ] 5. 用 panic 做错误控制流 —— 第一优先
+- **位置**：`common/func.go` `CheckError`，全项目 10 处调用（`xlsx/basic.go`、`import_question/*`）。
+- **问题**：任一行空行/格式错即 panic，已解析文件全部丢失，无法「跳过坏行继续」。
+- **动作**：`xlsx.Process` 与 `excelProcess` 改返回 `error`；行级错误收集成 `[]error`（含文件名 + 行号）跑完统一输出；致命错误才中断。
+- **附带**：`xsearch.Process` 的 `result.Error` 也未检查，`x_question` 表不存在与「0 行」无法区分，一并修。
+
+### [~] 6. 业务规则硬编码
+- **已完成**：`Uid`、`ComeFrom` 改为命令行参数 `--uid`（默认 36）、`--from`（默认 `zk-20240902-imp`），
+  贯通 `Options → QuestionFile → formatSingleQuestion`；`--from` 为空时命令直接报错。
+- **仍硬编码**：`QType` 33/34/28、列位置 `r[0]`/`r[1]`/`r[3:14]`/`r[14]`、`len(r) < 15` 校验 —— 与 Excel 模板结构绑定，改模板仍需改代码。
+- **动作**：把列位置与题型映射抽到 `my.ini` 的 `[import_template]` 段或独立 `rules` 包。
+- **验收**：改 `Uid` 不用改代码。
+
+### [ ] 7. 日志实现有缺陷
+- **位置**：`logger/log.go`
+- **现状**：日志文件句柄不关闭；4 处 `SetOutput` 全局切换（并发不安全）；`common.Info/Error` 与 `logger` 两套并存；`runtime/` 不存在时错误被 `_` 丢弃。
+- **动作**：单一日志入口 + `io.MultiWriter(os.Stderr, file)`；启动时 `MkdirAll`；去掉运行时 `SetOutput`。
+
+### [ ] 8. 配置读取签名不安全
+- **位置**：`config/config.go` `func Get(key string, section ...any)`。
+- **动作**：改 `section ...string`，缺失 key/section 显式判断。
+
+### [ ] 9. FindAnswer 与事务连接不一致
+- **位置**：`xsearch/question.go` `Process` / `FindAnswer`。
+- **问题**：`FindInBatches` 回调用 `tx` 更新 `x_question`，`FindAnswer` 用另一条连接读 `question`，不在同一事务快照，期间有写入则答案新旧混杂。
+- **影响**：不会死锁（不同表 + RR 下普通 SELECT 不加锁）。
+- **动作**：`FindAnswer(tx *gorm.DB, q Question)`；需评估 batch size（当前 1000）与事务时长。
+
+### [ ] 10. 模型定义不完整
+- **位置**：`models/question.go`
+- **现状**：无 `TableName()`、无 `gorm.Model`；`ComeFrom` 映射保留字 `from`；`analysis` / `analyze` 两列重复存在。
+- **动作**：补 `TableName()`；确认 `analyze` 去留；统一时间字段（`addtime` 存 Unix 秒与 `created_at` 风格不一）。
+
+### [~] 11. 仓库内容不干净
+- 已完成：`runtime/`、`*.exe`、`my.ini` 均移出版本库并推送；统一 LF。
+- 待确认：`db_tables_sql.sql`、`subject_init.sql` 属生成物，留着便于新环境建库灌数据，移除则依赖手工生成。
+
+### [ ] 12. 测试覆盖不足
+- **现状**：仅 `database/database_test.go`（3 个用例）。
+- **动作**：优先补 `formatSingleQuestion`（题型/选项/答案/判断正误转换）、`Replace`、`TrimHtmlTags` 的表驱动测试，用真实 xlsx 行做样本；`GetSubjectKey` 的文件名→科目匹配也可测。
+
+### [ ] 13. `Replace` 规则表重复维护
+- **位置**：`xsearch/question.go`，`sPattern` 切片与 `patterns` map 两处维护同一批正则。
+- **问题**：易改漏；`^[一|二|...]` 字符类里的 `|` 是字面量（笔误）。
+- **动作**：改为有序 `[]{pattern, replacement}` 切片。
+
+### [~] 14. 缺少命令行参数
+- 已完成：`--db`（两命令）、`--dir`（`imp-question`，含存在性与目录校验）、`--uid` / `--from`（覆盖范围）、`--batch`（默认 100）。
+- 仍缺：`--dry-run`（**建议紧跟第 5 项**）、`--subject` 过滤。
+
+### [ ] 15. 导入并发与连接池
+- **现状**：`WalkDir` 串行 + `CResult` 容量 1；`SetMaxOpenConns(20)`。实测 48 个文件数秒完成，暂无压力。
+- **动作**：确认有性能需求再做，届时同步调整连接池与 channel 容量。
+
+### [ ] 16. 无用变量与 demo 残留
+- **现状**：`processFile.go` 的 `CQuestion` 未使用；`cmd/zkTest.go` 的 `name`/`echo` 从未生效（`test()` 只是 `sync.Once` demo）。
+- **动作**：清理，或把 `zk-test` 标为 `Hidden`。
+
+### [ ] 17. README 为空
+- **现状**：`README.md` 仅 10 字节。
+- **动作**：补构建方式、命令列表（`imp-question` / `x-question` / `zk-test`）、`my.ini` 配置说明（指向 `my.example.ini`）、Excel 模板 15 列含义 —— 这是新人最容易卡住的地方。
+
+### [x] 18. `getDB(dbName)` 与 `sync.Once` 语义冲突
+- 已完成：去掉本包缓存，直接委托 `database.DbName(dbName)`（内部 `map` + 互斥锁）；`FindAnswer` 改为 `FindAnswer(q Question, dbName string)`。
+
+### [x] 19. 命令层硬编码库名
+- 已完成：`--db` + `config.Conf.HasSection` 校验 + 日志留痕；库名贯通 `CMD_ZDS_QSP → QuestionFile → GetSubjectKey / BatchInsertData`，全项目无 `"db_local"` 字面量。
+
+---
+
+## 一句话总结
+
+**先做 3 → 4 → 6 → 5，配一个 `--dry-run`（14）**：这五项做完，`imp-question` 才是一个「能写、不重复写、写得对、出错不崩」的可用工具；其余都是它之后的加固与打磨。
