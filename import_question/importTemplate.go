@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"zk/tools/common"
 	"zk/tools/database"
 	"zk/tools/models"
 	"zk/tools/xlsx"
@@ -17,7 +16,6 @@ import (
 
 var (
 	ErrSubjectNotExist = errors.New("科目不存在")
-	ErrEmptyLine       = errors.New("文件有空行数据")
 	ErrInvalidQuestion = errors.New("试题格式不正确")
 	CurrentFileData    FileData
 )
@@ -39,6 +37,7 @@ type FileData struct {
 	SubjectKey string
 	XFile      *QuestionFile
 	Data       []models.Question
+	Skipped    xlsx.RowErrors // 本文件中解析失败、已跳过的行
 }
 
 func NewQuestionFile(name, dbName string, uid int, source string) *QuestionFile {
@@ -60,6 +59,9 @@ func (qf *QuestionFile) HandleFile() (*FileData, error) {
 	if errors.Is(err, ErrSubjectNotExist) {
 		return nil, ErrSubjectNotExist
 	}
+	if err != nil {
+		return nil, err
+	}
 
 	info := &FileData{
 		SubjectKey: subjectKey,
@@ -67,10 +69,13 @@ func (qf *QuestionFile) HandleFile() (*FileData, error) {
 		Data:       make([]models.Question, 0),
 	}
 
-	xlsx := xlsx.NewXlsx(qf.Name, 2)
-	xlsx.Process(excelProcess, info)
-	// tt, _ := json.Marshal(&xfd)
-	// common.Info("info: %+v", string(tt))
+	x := xlsx.NewXlsx(qf.Name, 2)
+	if err := x.Process(excelProcess, info); err != nil {
+		return nil, err
+	}
+	// 单行格式问题不影响文件其余内容，交给调用方汇总输出
+	info.Skipped = x.RowErrors
+
 	return info, nil
 }
 
@@ -96,20 +101,26 @@ func GetSubjectKey(path, dbName string) (string, error) {
 
 func excelProcess(r []string, x *xlsx.Xlsx, params any) error {
 	info := params.(*FileData)
-	// common.Info("%d#, %v", x.CurrentRowNo, info.SubjectKey)
 
-	if len(r) == 0 {
-		common.CheckError(fmt.Errorf("%w, current file: %v, current line: %v", ErrEmptyLine, x.Name, x.CurrentRowNo))
+	// Excel 末尾常有空行，直接跳过，不算错误
+	isEmpty := true
+	for _, c := range r {
+		if strings.TrimSpace(c) != "" {
+			isEmpty = false
+			break
+		}
+	}
+	if len(r) == 0 || isEmpty {
+		return nil
 	}
 
 	qs, err := formatSingleQuestion(r, info.XFile.Uid, info.XFile.Source)
 	if err != nil {
-		common.CheckError(fmt.Errorf("%v, current file: %v, current line: %v", err, x.Name, x.CurrentRowNo))
+		return fmt.Errorf("%w, current file: %v, current line: %v", err, x.Name, x.CurrentRowNo)
 	}
 	qs.SubjectKey = info.SubjectKey
 	info.Data = append(info.Data, *qs)
 
-	// common.Info("question: %+v", qs)
 	return nil
 }
 

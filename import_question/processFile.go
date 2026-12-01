@@ -105,12 +105,26 @@ func (c CMD_ZDS_QSP) Run() error {
 		deleted      bool
 		totalRead    int
 		totalWritten int
+		totalSkipped int
+		skipSamples  []string
 		failures     []string
 		fatalErr     error
 	)
 
 	for result := range CResult {
 		totalRead += len(result.Data)
+
+		// 行级错误不中断，但必须让使用者看见：逐文件提示 + 末尾汇总
+		if len(result.Skipped) > 0 {
+			totalSkipped += len(result.Skipped)
+			logger.ErrorAndShow("跳过 %d 行 %v: %v", len(result.Skipped), result.XFile.Name, result.Skipped)
+			for i, rowErr := range result.Skipped {
+				if i >= 3 {
+					break
+				}
+				skipSamples = append(skipSamples, fmt.Sprintf("%s %v", filepath.Base(result.XFile.Name), rowErr))
+			}
+		}
 
 		// 解析全部失败时不删旧数据：确实有数据要写时才删一次
 		if !deleted && fatalErr == nil {
@@ -142,7 +156,10 @@ func (c CMD_ZDS_QSP) Run() error {
 	endtime := time.Now()
 	common.Info("===endime %v===", endtime.Format("2006-01-02 15:04:05"))
 	common.Info("===total cost: %v seconds===", endtime.Sub(starttime).Seconds())
-	common.Info("===合计 解析：%d, 写入：%d, 失败文件：%d===", totalRead, totalWritten, len(failures))
+	common.Info("===合计 解析：%d, 写入：%d, 跳过行：%d, 失败文件：%d===", totalRead, totalWritten, totalSkipped, len(failures))
+	for _, s := range skipSamples {
+		common.Info("===跳过示例: %v", s)
+	}
 
 	if fatalErr != nil {
 		return fatalErr

@@ -10,6 +10,7 @@ package xsearch
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -36,11 +37,13 @@ func getDB(dbName string) *gorm.DB {
 	return database.DbName(dbName)
 }
 
-func Process(isAnswer bool, dbName string) {
+func Process(isAnswer bool, dbName string) error {
 	conn := getDB(dbName)
 
 	var results []Question
 	var sum int
+	updates := 0
+
 	result := conn.Table("x_question").FindInBatches(&results, 1000, func(tx *gorm.DB, batch int) error {
 
 		sum = sum + len(results)
@@ -50,7 +53,11 @@ func Process(isAnswer bool, dbName string) {
 				rightAnser := FindAnswer(question, dbName)
 				// logger.Info("==rightAnswer==: %v", rightAnser)
 
-				tx.Table("x_question").Where("id=?", id).Update("answer", rightAnser)
+				if r := tx.Table("x_question").Where("id=?", id).Update("answer", rightAnser); r.Error != nil {
+					return fmt.Errorf("更新 id=%d 的 answer 失败: %w", id, r.Error)
+				} else {
+					updates += int(r.RowsAffected)
+				}
 			} else {
 				title := question.OriginTitle
 				id := question.Id
@@ -58,7 +65,11 @@ func Process(isAnswer bool, dbName string) {
 				title = Replace(title)
 				title = strings.ToUpper(title)
 
-				tx.Table("x_question").Where("id=?", id).Update("title", title)
+				if r := tx.Table("x_question").Where("id=?", id).Update("title", title); r.Error != nil {
+					return fmt.Errorf("更新 id=%d 的 title 失败: %w", id, r.Error)
+				} else {
+					updates += int(r.RowsAffected)
+				}
 			}
 
 		}
@@ -67,8 +78,15 @@ func Process(isAnswer bool, dbName string) {
 		return nil
 	})
 
-	common.Info("affacted rows: %v", result.RowsAffected)
+	// 这里必须检查：x_question 表不存在与「表为空」都表现为 0 行，
+	// 不检查错误的话会把「表不存在」当成「没有数据」静默跳过。
+	if result.Error != nil {
+		return fmt.Errorf("遍历 x_question 失败: %w", result.Error)
+	}
 
+	common.Info("affacted rows: %v", updates)
+
+	return nil
 }
 
 func Replace(title string) string {

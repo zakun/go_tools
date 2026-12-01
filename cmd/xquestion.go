@@ -34,8 +34,7 @@ var xquestionCmd = &cobra.Command{
 		}
 
 		logger.Info("x-question start, db=%v, answer=%v", dbName, answer)
-		xsearch.Process(answer, dbName)
-		return nil
+		return xsearch.Process(answer, dbName)
 	},
 }
 

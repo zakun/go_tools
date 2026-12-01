@@ -20,11 +20,9 @@ import (
 	"fmt"
 )
 
-func CheckError(err error) {
-	if err != nil {
-		panic(err)
-	}
-}
+// 注意：这里刻意不提供 CheckError 之类的「出错就 panic」helper。
+// 库里几十万行数据、几十个文件，任何一行坏数据都不该让整个进程退出，
+// 错误一律通过返回值向上传递，由调用方决定跳过、记录还是中断。
 
 func Info(format string, v ...any) {
 	if v != nil {
