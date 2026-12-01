@@ -22,20 +22,30 @@ import (
 
 // impQuestionCmd represents the impQuestion command
 var (
-	impDB  string
-	impDir string
+	impDB     string
+	impDir    string
+	impUid    int
+	impSource string
+	impBatch  int
 )
 
 var impQuestionCmd = &cobra.Command{
 	Use:   "imp-question",
 	Short: "职导狮导题",
-	Long:  ``,
+	Long: `按科目 Excel 导入题目。
+
+导入前会删除「同一 uid + 同一 from」的旧题，因此同一批数据可以反复导入覆盖；
+uid 和 from 也是写入 question 表时每一行携带的值。`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		if impDB == "" {
 			return fmt.Errorf("--db 不能为空，需指定 my.ini 中的配置段名")
 		}
 		if !config.Conf.HasSection(impDB) {
 			return fmt.Errorf("my.ini 中不存在配置段 %q，请检查 --db（如 db_local）", impDB)
+		}
+
+		if impSource == "" {
+			return fmt.Errorf("--from 不能为空：它与 --uid 一起决定哪些旧题会被覆盖")
 		}
 
 		info, err := os.Stat(impDir)
@@ -46,15 +56,24 @@ var impQuestionCmd = &cobra.Command{
 			return fmt.Errorf("--dir 需要指向目录，当前是文件: %v", impDir)
 		}
 
-		imp := import_question.NewCMD_ZDS_QSP("ZDS_IMP_QUESTION", impDB, impDir)
-		imp.Run()
-		return nil
+		imp := import_question.NewCMD_ZDS_QSP("ZDS_IMP_QUESTION", import_question.Options{
+			DBName: impDB,
+			Dir:    impDir,
+			Uid:    impUid,
+			Source: impSource,
+			Batch:  impBatch,
+		})
+
+		return imp.Run()
 	},
 }
 
 func init() {
 	impQuestionCmd.Flags().StringVar(&impDB, "db", "db_local", "数据库配置段名（my.ini 中的 section），默认 db_local")
 	impQuestionCmd.Flags().StringVar(&impDir, "dir", "./runtime/xlsx", "存放科目 Excel 的目录（每个 .xlsx 文件名即科目名）")
+	impQuestionCmd.Flags().IntVar(&impUid, "uid", 36, "写入 question.uid 的值，同时作为旧题识别条件之一")
+	impQuestionCmd.Flags().StringVar(&impSource, "from", "zk-20240902-imp", "写入 question.from 的值，同时作为旧题识别条件之一")
+	impQuestionCmd.Flags().IntVar(&impBatch, "batch", 100, "分批写入的每批条数")
 
 	rootCmd.AddCommand(impQuestionCmd)
 

@@ -2,39 +2,45 @@
  * @Author: qizk qizk@mail.open.com.cn
  * @Date: 2024-08-29 16:22:14
  * @LastEditors: qizk qizk@lenovo.home.cn
- * @LastEditTime: 2026-12-01 20:37:39
+ * @LastEditTime: 2026-12-01 21:55:00
  * @FilePath: \helloworld\zds\question_process.go
- * @Description: 这是默认设置,请设置`customMade`, 打开koroFileHeader查看配置 进行设置: https://github.com/OBKoro1/koro1FileHeader/wiki/%E9%85%8D%E7%BD%AE
+ * @Description: 职导狮导题：按科目 Excel 导入题目，按 uid + from 覆盖上一次同批导入的数据
  */
 package import_question
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"path/filepath"
 	"time"
 	"zk/tools/common"
 	"zk/tools/logger"
-	"zk/tools/models"
 )
 
 var (
-	CQuestion chan models.Question
-	CResult   = make(chan FileData, 1)
+	CResult = make(chan FileData, 1)
 )
 
-// 职导狮导题，导题前删除对应科目下所有旧题
-type CMD_ZDS_QSP struct {
-	Name   string
-	DBName string
-	Dir    string
+// Options 导题参数
+type Options struct {
+	DBName string // my.ini 配置段名
+	Dir    string // 存放科目 Excel 的目录
+	Uid    int    // 写入 question.uid，同时作为旧题识别条件之一
+	Source string // 写入 question.from，同时作为旧题识别条件之一
+	Batch  int    // 分批写入条数
 }
 
-func NewCMD_ZDS_QSP(name, dbName, dir string) *CMD_ZDS_QSP {
+// 职导狮导题，导题前删除「同一 uid + 同一 from」的旧题
+type CMD_ZDS_QSP struct {
+	Name string
+	Options
+}
+
+func NewCMD_ZDS_QSP(name string, opt Options) *CMD_ZDS_QSP {
 	return &CMD_ZDS_QSP{
-		Name:   name,
-		DBName: dbName,
-		Dir:    dir,
+		Name:    name,
+		Options: opt,
 	}
 }
 
@@ -42,57 +48,113 @@ func (c CMD_ZDS_QSP) GetName() string {
 	return c.Name
 }
 
-func (c CMD_ZDS_QSP) Run() {
-	workdir := c.Dir
-	if workdir == "" {
-		workdir = "./runtime/xlsx"
+func (c CMD_ZDS_QSP) Run() error {
+	opt := c.Options
+	if opt.Dir == "" {
+		opt.Dir = "./runtime/xlsx"
+	}
+	if opt.Batch <= 0 {
+		opt.Batch = 100
+	}
+	if opt.Source == "" {
+		return errors.New("来源(from)不能为空：它和 uid 一起决定哪些旧题会被覆盖")
 	}
 
 	starttime := time.Now()
 	common.Info("===startime %v===", starttime.Format("2006-01-02 15:04:05"))
-	common.Info("===db: %v, workdir: %v===", c.DBName, workdir)
-	go func(path string) {
+	common.Info("===db: %v, workdir: %v, uid: %v, from: %v, batch: %v===", opt.DBName, opt.Dir, opt.Uid, opt.Source, opt.Batch)
+
+	walkErr := make(chan error, 1)
+
+	go func() {
 		defer close(CResult)
 
 		no := 0
-		err := filepath.WalkDir(workdir, func(path string, d fs.DirEntry, err error) error {
+		err := filepath.WalkDir(opt.Dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
 
-			ext := filepath.Ext(path)
-			if ext == ".xlsx" {
-				no++
+			if filepath.Ext(path) != ".xlsx" {
+				return nil
+			}
 
-				qf := NewQuestionFile(path, c.DBName)
-				qf.SetFileNo(no)
+			no++
+			qf := NewQuestionFile(path, opt.DBName, opt.Uid, opt.Source)
+			qf.SetFileNo(no)
 
-				info, err := qf.HandleFile()
-				if err != nil {
-					if errors.Is(err, ErrSubjectNotExist) {
-						logger.ErrorAndShow("%v, file: %v", err, d.Name())
-						return nil
-					} else {
-						return err
-					}
+			info, err := qf.HandleFile()
+			if err != nil {
+				if errors.Is(err, ErrSubjectNotExist) {
+					logger.ErrorAndShow("%v, file: %v", err, d.Name())
+					return nil
 				}
+				return err
+			}
 
-				if info != nil {
-					CResult <- *info
-				}
+			if info != nil {
+				CResult <- *info
 			}
 			return nil
 		})
 
-		common.CheckError(err)
-	}(workdir)
+		walkErr <- err
+	}()
+
+	var (
+		deleted      bool
+		totalRead    int
+		totalWritten int
+		failures     []string
+		fatalErr     error
+	)
 
 	for result := range CResult {
-		common.Info("%d#, 科目：%s, 文件：%s, 试题：%d", result.XFile.FileNo, result.SubjectKey, result.XFile.Name, len(result.Data))
-		// BatchInsertData(result.Data, 100, c.DBName)
+		totalRead += len(result.Data)
+
+		// 解析全部失败时不删旧数据：确实有数据要写时才删一次
+		if !deleted && fatalErr == nil {
+			n, err := DeleteImported(opt.DBName, opt.Uid, opt.Source)
+			if err != nil {
+				fatalErr = err
+				logger.ErrorAndShow("删除旧题失败，本次不再写入: %v", err)
+			} else {
+				deleted = true
+				logger.InfoAndShow("已删除旧题 %d 条 (uid=%d, from=%s)", n, opt.Uid, opt.Source)
+			}
+		}
+
+		if fatalErr != nil {
+			continue
+		}
+
+		written, err := BatchInsertData(result.Data, opt.Batch, opt.DBName)
+		if err != nil {
+			failures = append(failures, fmt.Sprintf("%v: %v", result.XFile.Name, err))
+			logger.ErrorAndShow("写入失败 %v: %v", result.XFile.Name, err)
+			continue
+		}
+		totalWritten += int(written)
+
+		common.Info("%d#, 科目：%s, 文件：%s, 解析：%d, 写入：%d", result.XFile.FileNo, result.SubjectKey, result.XFile.Name, len(result.Data), written)
 	}
 
 	endtime := time.Now()
 	common.Info("===endime %v===", endtime.Format("2006-01-02 15:04:05"))
 	common.Info("===total cost: %v seconds===", endtime.Sub(starttime).Seconds())
+	common.Info("===合计 解析：%d, 写入：%d, 失败文件：%d===", totalRead, totalWritten, len(failures))
+
+	if fatalErr != nil {
+		return fatalErr
+	}
+
+	if err := <-walkErr; err != nil {
+		return fmt.Errorf("遍历目录失败: %w", err)
+	}
+
+	if len(failures) > 0 {
+		return fmt.Errorf("%d 个文件写入失败，首个错误: %s", len(failures), failures[0])
+	}
+
+	return nil
 }

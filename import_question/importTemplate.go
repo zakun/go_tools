@@ -26,6 +26,8 @@ type QuestionFile struct {
 	Name   string
 	FileNo int
 	DBName string
+	Uid    int
+	Source string
 }
 
 type OptionItme struct {
@@ -39,10 +41,12 @@ type FileData struct {
 	Data       []models.Question
 }
 
-func NewQuestionFile(name, dbName string) *QuestionFile {
+func NewQuestionFile(name, dbName string, uid int, source string) *QuestionFile {
 	return &QuestionFile{
 		Name:   name,
 		DBName: dbName,
+		Uid:    uid,
+		Source: source,
 	}
 }
 
@@ -98,7 +102,7 @@ func excelProcess(r []string, x *xlsx.Xlsx, params any) error {
 		common.CheckError(fmt.Errorf("%w, current file: %v, current line: %v", ErrEmptyLine, x.Name, x.CurrentRowNo))
 	}
 
-	qs, err := formatSingleQuestion(r)
+	qs, err := formatSingleQuestion(r, info.XFile.Uid, info.XFile.Source)
 	if err != nil {
 		common.CheckError(fmt.Errorf("%v, current file: %v, current line: %v", err, x.Name, x.CurrentRowNo))
 	}
@@ -109,13 +113,13 @@ func excelProcess(r []string, x *xlsx.Xlsx, params any) error {
 	return nil
 }
 
-func formatSingleQuestion(r []string) (*models.Question, error) {
+func formatSingleQuestion(r []string, uid int, source string) (*models.Question, error) {
 	qs := &models.Question{}
 
-	qs.ComeFrom = "zk-20240902-imp"
+	qs.ComeFrom = source
 	qs.SubjectKey = ""
 	qs.Status = 1
-	qs.Uid = 36
+	qs.Uid = uid
 	qs.Addtime = time.Now().Unix()
 
 	qs.Title = r[0]
@@ -212,8 +216,39 @@ func formatSingleQuestion(r []string) (*models.Question, error) {
 	return qs, nil
 }
 
-func BatchInsertData(qs []models.Question, size int, dbName string) {
+// BatchInsertData 按 batch 大小分批写入 question 表，返回实际写入条数
+func BatchInsertData(qs []models.Question, size int, dbName string) (int64, error) {
+	if len(qs) == 0 {
+		return 0, nil
+	}
+	if size <= 0 {
+		size = 100
+	}
+
 	db := database.Db(dbName)
 
-	db.Table("question").CreateInBatches(qs, size)
+	result := db.Table("question").CreateInBatches(qs, size)
+	if result.Error != nil {
+		return result.RowsAffected, fmt.Errorf("写入 question 失败: %w", result.Error)
+	}
+
+	return result.RowsAffected, nil
+}
+
+// DeleteImported 删除「同一 uid + 同一来源」的旧题，用于同一批数据反复导入时覆盖上一次结果。
+// 注意：只按 uid + from 过滤，不区分科目，调用前请确认这两个值的组合能唯一标识一批导入数据。
+func DeleteImported(dbName string, uid int, source string) (int64, error) {
+	if source == "" {
+		return 0, errors.New("删除旧题时来源(from)不能为空，否则可能误删其它数据")
+	}
+
+	db := database.Db(dbName)
+
+	// from 是 MySQL 保留字，必须加反引号
+	result := db.Exec("DELETE FROM `question` WHERE `uid` = ? AND `from` = ?", uid, source)
+	if result.Error != nil {
+		return result.RowsAffected, fmt.Errorf("删除旧题失败(uid=%d, from=%s): %w", uid, source, result.Error)
+	}
+
+	return result.RowsAffected, nil
 }
