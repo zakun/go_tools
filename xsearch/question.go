@@ -13,7 +13,6 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"sync"
 	"zk/tools/common"
 	"zk/tools/database"
 
@@ -28,19 +27,13 @@ type Question struct {
 	Answer      string
 }
 
-var (
-	dbOnce sync.Once
-	db     *gorm.DB
-)
-
-// getDB 懒加载 db_kaopei 连接：
-// 只在真正执行查询时才建立连接，避免仅 import 本包就触发远程连库（连不上会 panic）
+// getDB 返回指定配置段（db_default / db_kaopei / db_local ...）的连接。
+//
+// 懒加载与按库名缓存由 database.DbName 负责（内部 map + 互斥锁，已单测覆盖），
+// 本包不再自己缓存：原先用 sync.Once 只能缓存「第一次传入的库名」，
+// 后续传不同库名会被静默忽略、返回旧库连接。
 func getDB(dbName string) *gorm.DB {
-	dbOnce.Do(func() {
-		db = database.DbName(dbName)
-	})
-
-	return db
+	return database.DbName(dbName)
 }
 
 func Process(isAnswer bool, dbName string) {
@@ -54,7 +47,7 @@ func Process(isAnswer bool, dbName string) {
 		for _, question := range results {
 			id := question.Id
 			if isAnswer {
-				rightAnser := FindAnswer(question)
+				rightAnser := FindAnswer(question, dbName)
 				// logger.Info("==rightAnswer==: %v", rightAnser)
 
 				tx.Table("x_question").Where("id=?", id).Update("answer", rightAnser)
@@ -160,7 +153,7 @@ func TrimHtmlTags(src string) string {
 	return strings.TrimSpace(src)
 }
 
-func FindAnswer(xquestion Question) string {
+func FindAnswer(xquestion Question, dbName string) string {
 	qid := xquestion.QuestionId
 
 	type QuestionInfo struct {
@@ -174,7 +167,7 @@ func FindAnswer(xquestion Question) string {
 	}
 	var qi QuestionInfo
 
-	db := getDB("db_local")
+	db := getDB(dbName)
 	db.Table("question").Where("id=?", qid).First(&qi)
 
 	type OptionsItem struct {
