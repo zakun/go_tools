@@ -10,6 +10,7 @@ package xsearch
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"regexp"
 	"slices"
@@ -37,12 +38,17 @@ func getDB(dbName string) *gorm.DB {
 	return database.DbName(dbName)
 }
 
+// ErrQuestionNotFound 表示 x_question.question_id 在 question 表里查不到对应试题。
+// 这类缺失属于数据缺陷，调用方应写空答案并记录，而不是中断整批处理。
+var ErrQuestionNotFound = errors.New("question 表中找不到对应试题")
+
 func Process(isAnswer bool, dbName string) error {
 	conn := getDB(dbName)
 
 	var results []Question
 	var sum int
 	updates := 0
+	missing := 0
 
 	result := conn.Table("x_question").FindInBatches(&results, 1000, func(tx *gorm.DB, batch int) error {
 
@@ -50,10 +56,20 @@ func Process(isAnswer bool, dbName string) error {
 		for _, question := range results {
 			id := question.Id
 			if isAnswer {
-				rightAnser := FindAnswer(question, dbName)
-				// logger.Info("==rightAnswer==: %v", rightAnser)
+				// 读答案与写回共用同一个 tx：同一连接、同一快照，避免读到另一时刻的数据
+				rightAnswer, err := FindAnswer(tx, question)
+				if err != nil {
+					// 题库里查不到这道题属于数据缺陷，不该拖垮整批，也不该动它的 answer：
+					// 只记录试题信息，留给人工补题后重跑；原有 answer 保持原样。
+					if errors.Is(err, ErrQuestionNotFound) {
+						missing++
+						logger.Error("未找到答案，保留原 answer: x_question.id=%d, question_id=%d, title=%q", id, question.QuestionId, question.Title)
+						continue
+					}
+					return fmt.Errorf("回填 id=%d 的答案失败: %w", id, err)
+				}
 
-				if r := tx.Table("x_question").Where("id=?", id).Update("answer", rightAnser); r.Error != nil {
+				if r := tx.Table("x_question").Where("id=?", id).Update("answer", rightAnswer); r.Error != nil {
 					return fmt.Errorf("更新 id=%d 的 answer 失败: %w", id, r.Error)
 				} else {
 					updates += int(r.RowsAffected)
@@ -84,7 +100,11 @@ func Process(isAnswer bool, dbName string) error {
 		return fmt.Errorf("遍历 x_question 失败: %w", result.Error)
 	}
 
-	logger.Info("affacted rows: %v", updates)
+	if isAnswer {
+		logger.Info("affacted rows: %v, 未找到答案: %v", updates, missing)
+	} else {
+		logger.Info("affacted rows: %v", updates)
+	}
 
 	return nil
 }
@@ -163,62 +183,66 @@ func TrimHtmlTags(src string) string {
 	return strings.TrimSpace(src)
 }
 
-func FindAnswer(xquestion Question, dbName string) string {
-	qid := xquestion.QuestionId
+// questionInfo 回填答案时用到的 question 表字段
+type questionInfo struct {
+	Id       int
+	Type     int
+	Option   string
+	Options  string
+	Answer   string
+	Result   string
+	Analysis string
+}
 
-	type QuestionInfo struct {
-		Id       int
-		Type     int
-		Option   string
-		Options  string
-		Answer   string
-		Result   string
-		Analysis string
+// OptionsItem 选项 JSON 元素：{"k":"A","c":"选项内容"}
+type OptionsItem struct {
+	K string
+	C string
+}
+
+// FindAnswer 按 question_id 读出 question 表里的答案，并还原成可读文本。
+//
+// tx 必须是调用方正在使用的那条会话/事务：原先这里内部再取一条连接（getDB），
+// 与 Process 写回 x_question 的 tx 不在同一条连接/快照上，期间若有写入会读到新旧混杂的答案。
+// 同时把原先被忽略的查询错误返回给调用方，缺题不再静默产出空答案。
+func FindAnswer(tx *gorm.DB, xquestion Question) (string, error) {
+	var qi questionInfo
+
+	if err := tx.Table("question").Where("id=?", xquestion.QuestionId).First(&qi).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", fmt.Errorf("%w: question_id=%d", ErrQuestionNotFound, xquestion.QuestionId)
+		}
+		return "", fmt.Errorf("读取 question.id=%d 失败: %w", xquestion.QuestionId, err)
 	}
-	var qi QuestionInfo
 
-	db := getDB(dbName)
-	db.Table("question").Where("id=?", qid).First(&qi)
+	return answerText(qi), nil
+}
 
-	type OptionsItem struct {
-		K string
-		C string
-	}
-
-	var rightAnser = ""
+// answerText 把 question 表字段还原成可读答案，纯函数，便于单测
+func answerText(qi questionInfo) string {
 	switch qi.Type {
-	case 1:
-		fallthrough
-	case 2:
+	case 1, 2:
 		var oi []OptionsItem
 		var ai []string
-
 		json.Unmarshal([]byte(qi.Options), &oi)
 		json.Unmarshal([]byte(qi.Answer), &ai)
-		// logger.Info("info: %v", qi)
-		// logger.Info("==oi==: %+v", oi)
-		// logger.Info("==ai==: %+v", ai)
-		s1 := make([]string, 0)
+
+		s1 := make([]string, 0, len(oi))
 		for _, ov := range oi {
 			if slices.Contains(ai, ov.K) {
 				s1 = append(s1, ov.C)
 			}
 		}
 
-		rightAnser = strings.Join(s1, ",")
+		return strings.Join(s1, ",")
 	case 3:
-		// logger.Info("判断题")
-		rightAnser = "错误"
 		if qi.Result == "1" {
-			rightAnser = "正确"
+			return "正确"
 		}
+		return "错误"
 	case 5:
-		// logger.Info("填空题")
-		rightAnser = strings.ReplaceAll(qi.Option, "\n", ",")
+		return strings.ReplaceAll(qi.Option, "\n", ",")
 	default:
-		// logger.Info("简答题")
-		rightAnser = qi.Analysis
+		return qi.Analysis
 	}
-
-	return rightAnser
 }

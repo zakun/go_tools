@@ -2,6 +2,69 @@ package xsearch
 
 import "testing"
 
+const sampleOptions = `[{"k":"A","c":"红"},{"k":"B","c":"绿"},{"k":"C","c":"蓝"}]`
+
+func TestAnswerText(t *testing.T) {
+	cases := []struct {
+		name string
+		qi   questionInfo
+		want string
+	}{
+		{
+			name: "单选按选项键取内容",
+			qi:   questionInfo{Type: 1, Options: sampleOptions, Answer: `["B"]`},
+			want: "绿",
+		},
+		{
+			name: "多选按顺序拼接",
+			qi:   questionInfo{Type: 2, Options: sampleOptions, Answer: `["A","C"]`},
+			want: "红,蓝",
+		},
+		{
+			name: "判断题 result=1",
+			qi:   questionInfo{Type: 3, Result: "1"},
+			want: "正确",
+		},
+		{
+			name: "判断题 result=0",
+			qi:   questionInfo{Type: 3, Result: "0"},
+			want: "错误",
+		},
+		{
+			name: "判断题 result 为空按错误处理",
+			qi:   questionInfo{Type: 3},
+			want: "错误",
+		},
+		{
+			name: "填空题换行转逗号",
+			qi:   questionInfo{Type: 5, Option: "甲\n乙"},
+			want: "甲,乙",
+		},
+		{
+			name: "其它题型取 analysis",
+			qi:   questionInfo{Type: 9, Analysis: "参考解析"},
+			want: "参考解析",
+		},
+		{
+			name: "答案键在选项里不存在",
+			qi:   questionInfo{Type: 1, Options: sampleOptions, Answer: `["Z"]`},
+			want: "",
+		},
+		{
+			name: "选项 JSON 损坏不 panic",
+			qi:   questionInfo{Type: 2, Options: "not---json", Answer: `["A"]`},
+			want: "",
+		},
+	}
+
+	for _, c := range cases {
+		if got := answerText(c.qi); got != c.want {
+			t.Errorf("%s: answerText() = %q, 期望 %q", c.name, got, c.want)
+		}
+	}
+}
+
+
 func TestTrimHtmlTags(t *testing.T) {
 	cases := []struct {
 		name string

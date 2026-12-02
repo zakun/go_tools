@@ -203,6 +203,9 @@ tools x-question [flags]
   - 判断：`result = 1` 为「正确」，否则「错误」；
   - 填空：选项文本换行转逗号；
   - 其它：取 `analysis`。
+- 回填时若 `question_id` 在 `question` 表里查不到：**不修改该行 `answer`**，只逐条记录日志
+  （`x_question.id`、`question_id`、`title`），整批继续，末尾汇总「未找到答案: N」；
+  只有真正的数据库错误才会中止。
 
 ### 通用
 
