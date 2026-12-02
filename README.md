@@ -212,6 +212,14 @@ go run . --version
 go run . imp-question --help
 ```
 
+全局参数（所有子命令通用）：
+
+```text
+--log-dir string   日志目录，按天生成 YYYY_MM_DD_app.log，默认 runtime
+```
+
+日志同时写屏幕和当天文件；目录不存在会自动创建，创建失败则命令直接报错退出（不再静默丢日志）。
+
 ## Excel 模板格式
 
 读取首个工作表，**从第 2 行开始**（第 1 行为表头，自动跳过）。每行至少 15 列，列含义如下：
@@ -264,15 +272,15 @@ go test ./...
 现有覆盖：
 
 - `database/database_test.go`：同段连接只建一次、不同段各自缓存、建连失败不缓存；
-- `xlsx/basic_test.go`：坏行记录后继续解析、文件不存在返回文件级错误。
-
-`formatSingleQuestion`（题型/选项/答案转换）是最容易出脏数据的一段，补充表驱动单测已列入 `todo-list.md`。
+- `xlsx/basic_test.go`：坏行记录后继续解析、文件不存在返回文件级错误；
+- `import_question/importTemplate_test.go`：题型映射（单选/多选/判断）、选项拼接、答案与 Result 转换、空选项跳号、坏行拒绝；
+- `xsearch/question_test.go`：`TrimHtmlTags` 与 `Replace` 的表驱动用例；
+- `logger/log_test.go`：目录自动创建、屏幕与文件双写、重复 Init 关旧句柄、并发写不串行、Close 幂等、目录不可建时报错。
 
 ## 已知限制
 
 - 导题的列位置、题型映射、`q_type` 取值硬编码在 `import_question/importTemplate.go`，改 Excel 模板需要改代码。
 - 导入为串行遍历 + 单 channel，实测 48 个文件、约 1.1 万条约 11–13 秒，暂无并发需求。
-- `logger` 的日志句柄未关闭，`SetOutput` 全局切换在并发场景不安全；日志目录缺失时错误被忽略。
 - `x-question` 的 `FindAnswer` 与批量更新使用不同连接，不在同一事务快照内，期间若有写入，答案可能新旧混杂。
 - `question` 表同时存在 `analysis` 与 `analyze` 两个历史冗余字段。
 - 更细的优化项与进度见 `todo-list.md`。
@@ -289,8 +297,8 @@ go test ./...
 ├── import_question/     导题业务
 ├── xlsx/                Excel 读取封装
 ├── xsearch/             题干/答案清洗
-├── logger/              文件日志
-├── common/              通用输出
+├── logger/              统一日志（屏幕 + 当天文件）
+├── common/              通用工具（UniqueString 等）
 ├── runtime/             日志与 Excel（git 忽略）
 ├── db_tables_sql.sql    建表语句
 ├── subject_init.sql     科目初始数据

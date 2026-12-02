@@ -16,29 +16,12 @@
  */
 package common
 
-import (
-	"fmt"
-)
-
-// 注意：这里刻意不提供 CheckError 之类的「出错就 panic」helper。
-// 库里几十万行数据、几十个文件，任何一行坏数据都不该让整个进程退出，
-// 错误一律通过返回值向上传递，由调用方决定跳过、记录还是中断。
-
-func Info(format string, v ...any) {
-	if v != nil {
-		fmt.Printf("[Info] "+format+"\n", v...)
-	} else {
-		fmt.Println(format)
-	}
-}
-
-func Error(format string, v ...any) {
-	if v != nil {
-		fmt.Printf("[Error] "+format+"\n", v...)
-	} else {
-		fmt.Println(format)
-	}
-}
+// 注意：
+//  1. 这里刻意不提供 CheckError 之类的「出错就 panic」helper。
+//     库里几十万行数据、几十个文件，任何一行坏数据都不该让整个进程退出，
+//     错误一律通过返回值向上传递，由调用方决定跳过、记录还是中断。
+//  2. 原先的 common.Info / common.Error 已删除：日志统一走 zk/tools/logger
+//     （同时写屏幕与当天日志文件），不要再回退成第二个打印入口。
 
 func UniqueString(s []string) []string {
 	m1 := make(map[string]bool)

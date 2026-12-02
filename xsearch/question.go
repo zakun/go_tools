@@ -14,8 +14,8 @@ import (
 	"regexp"
 	"slices"
 	"strings"
-	"zk/tools/common"
 	"zk/tools/database"
+	"zk/tools/logger"
 
 	"gorm.io/gorm"
 )
@@ -74,7 +74,7 @@ func Process(isAnswer bool, dbName string) error {
 
 		}
 
-		common.Info("%v#, total record: %v ", batch, sum)
+		logger.Info("%v#, total record: %v ", batch, sum)
 		return nil
 	})
 
@@ -84,7 +84,7 @@ func Process(isAnswer bool, dbName string) error {
 		return fmt.Errorf("遍历 x_question 失败: %w", result.Error)
 	}
 
-	common.Info("affacted rows: %v", updates)
+	logger.Info("affacted rows: %v", updates)
 
 	return nil
 }
@@ -142,11 +142,7 @@ func Replace(title string) string {
 	for _, key := range sPattern {
 		reg := regexp.MustCompile(key)
 
-		// common.Info("reg: %v", key)
-		// common.Info("==o: %v", title)
 		title = reg.ReplaceAllString(title, patterns[key])
-		// common.Info("==n: %v", title)
-		// common.Info(">>>>>>>>>>")
 	}
 
 	return title

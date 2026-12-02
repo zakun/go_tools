@@ -14,7 +14,6 @@ import (
 	"io/fs"
 	"path/filepath"
 	"time"
-	"zk/tools/common"
 	"zk/tools/logger"
 )
 
@@ -62,12 +61,12 @@ func (c CMD_ZDS_QSP) Run() error {
 	}
 
 	starttime := time.Now()
-	common.Info("===startime %v===", starttime.Format("2006-01-02 15:04:05"))
-	common.Info("===db: %v, workdir: %v, uid: %v, from: %v, batch: %v===", opt.DBName, opt.Dir, opt.Uid, opt.Source, opt.Batch)
+	logger.Info("===startime %v===", starttime.Format("2006-01-02 15:04:05"))
+	logger.Info("===db: %v, workdir: %v, uid: %v, from: %v, batch: %v===", opt.DBName, opt.Dir, opt.Uid, opt.Source, opt.Batch)
 
 	dryRun := opt.DryRun
 	if dryRun {
-		logger.InfoAndShow("dry-run 模式：只解析并校验，不删除旧题、不写入 question 表")
+		logger.Info("dry-run 模式：只解析并校验，不删除旧题、不写入 question 表")
 	}
 
 	walkErr := make(chan error, 1)
@@ -92,7 +91,7 @@ func (c CMD_ZDS_QSP) Run() error {
 			info, err := qf.HandleFile()
 			if err != nil {
 				if errors.Is(err, ErrSubjectNotExist) {
-					logger.ErrorAndShow("%v, file: %v", err, d.Name())
+					logger.Error("%v, file: %v", err, d.Name())
 					return nil
 				}
 				return err
@@ -120,9 +119,9 @@ func (c CMD_ZDS_QSP) Run() error {
 	// dry-run：写库动作全部跳过，但先把「会被删掉多少旧题」查出来告诉使用者
 	if dryRun {
 		if n, err := CountImported(opt.DBName, opt.Uid, opt.Source); err != nil {
-			logger.ErrorAndShow("dry-run 统计待删除旧题失败（仅提示，不影响解析）: %v", err)
+			logger.Error("dry-run 统计待删除旧题失败（仅提示，不影响解析）: %v", err)
 		} else {
-			logger.InfoAndShow("dry-run: 正式导入将删除旧题 %d 条 (uid=%d, from=%s)", n, opt.Uid, opt.Source)
+			logger.Info("dry-run: 正式导入将删除旧题 %d 条 (uid=%d, from=%s)", n, opt.Uid, opt.Source)
 		}
 	}
 
@@ -132,7 +131,7 @@ func (c CMD_ZDS_QSP) Run() error {
 		// 行级错误不中断，但必须让使用者看见：逐文件提示 + 末尾汇总
 		if len(result.Skipped) > 0 {
 			totalSkipped += len(result.Skipped)
-			logger.ErrorAndShow("跳过 %d 行 %v: %v", len(result.Skipped), result.XFile.Name, result.Skipped)
+			logger.Error("跳过 %d 行 %v: %v", len(result.Skipped), result.XFile.Name, result.Skipped)
 			for i, rowErr := range result.Skipped {
 				if i >= 3 {
 					break
@@ -146,16 +145,16 @@ func (c CMD_ZDS_QSP) Run() error {
 			n, err := DeleteImported(opt.DBName, opt.Uid, opt.Source)
 			if err != nil {
 				fatalErr = err
-				logger.ErrorAndShow("删除旧题失败，本次不再写入: %v", err)
+				logger.Error("删除旧题失败，本次不再写入: %v", err)
 			} else {
 				deleted = true
-				logger.InfoAndShow("已删除旧题 %d 条 (uid=%d, from=%s)", n, opt.Uid, opt.Source)
+				logger.Info("已删除旧题 %d 条 (uid=%d, from=%s)", n, opt.Uid, opt.Source)
 			}
 		}
 
 		if dryRun {
 			totalWritten += len(result.Data)
-			common.Info("%d#, 科目：%s, 文件：%s, 解析：%d, 预计写入：%d", result.XFile.FileNo, result.SubjectKey, result.XFile.Name, len(result.Data), len(result.Data))
+			logger.Info("%d#, 科目：%s, 文件：%s, 解析：%d, 预计写入：%d", result.XFile.FileNo, result.SubjectKey, result.XFile.Name, len(result.Data), len(result.Data))
 			continue
 		}
 
@@ -166,24 +165,24 @@ func (c CMD_ZDS_QSP) Run() error {
 		written, err := BatchInsertData(result.Data, opt.Batch, opt.DBName)
 		if err != nil {
 			failures = append(failures, fmt.Sprintf("%v: %v", result.XFile.Name, err))
-			logger.ErrorAndShow("写入失败 %v: %v", result.XFile.Name, err)
+			logger.Error("写入失败 %v: %v", result.XFile.Name, err)
 			continue
 		}
 		totalWritten += int(written)
 
-		common.Info("%d#, 科目：%s, 文件：%s, 解析：%d, 写入：%d", result.XFile.FileNo, result.SubjectKey, result.XFile.Name, len(result.Data), written)
+		logger.Info("%d#, 科目：%s, 文件：%s, 解析：%d, 写入：%d", result.XFile.FileNo, result.SubjectKey, result.XFile.Name, len(result.Data), written)
 	}
 
 	endtime := time.Now()
-	common.Info("===endime %v===", endtime.Format("2006-01-02 15:04:05"))
-	common.Info("===total cost: %v seconds===", endtime.Sub(starttime).Seconds())
+	logger.Info("===endime %v===", endtime.Format("2006-01-02 15:04:05"))
+	logger.Info("===total cost: %v seconds===", endtime.Sub(starttime).Seconds())
 	if dryRun {
-		logger.InfoAndShow("dry-run 合计 解析：%d, 预计写入：%d, 跳过行：%d, 失败文件：%d", totalRead, totalWritten, totalSkipped, len(failures))
+		logger.Info("dry-run 合计 解析：%d, 预计写入：%d, 跳过行：%d, 失败文件：%d", totalRead, totalWritten, totalSkipped, len(failures))
 	} else {
-		common.Info("===合计 解析：%d, 写入：%d, 跳过行：%d, 失败文件：%d===", totalRead, totalWritten, totalSkipped, len(failures))
+		logger.Info("===合计 解析：%d, 写入：%d, 跳过行：%d, 失败文件：%d===", totalRead, totalWritten, totalSkipped, len(failures))
 	}
 	for _, s := range skipSamples {
-		common.Info("===跳过示例: %v", s)
+		logger.Info("===跳过示例: %v", s)
 	}
 
 	if fatalErr != nil {
