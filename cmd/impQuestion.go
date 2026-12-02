@@ -27,6 +27,7 @@ var (
 	impUid    int
 	impSource string
 	impBatch  int
+	impDryRun bool
 )
 
 var impQuestionCmd = &cobra.Command{
@@ -62,6 +63,7 @@ uid 和 from 也是写入 question 表时每一行携带的值。`,
 			Uid:    impUid,
 			Source: impSource,
 			Batch:  impBatch,
+			DryRun: impDryRun,
 		})
 
 		return imp.Run()
@@ -74,6 +76,7 @@ func init() {
 	impQuestionCmd.Flags().IntVar(&impUid, "uid", 36, "写入 question.uid 的值，同时作为旧题识别条件之一")
 	impQuestionCmd.Flags().StringVar(&impSource, "from", "zk-20240902-imp", "写入 question.from 的值，同时作为旧题识别条件之一")
 	impQuestionCmd.Flags().IntVar(&impBatch, "batch", 100, "分批写入的每批条数")
+	impQuestionCmd.Flags().BoolVar(&impDryRun, "dry-run", false, "只解析并校验，报告将删除/写入多少条、哪些行有问题，不实际写库")
 
 	rootCmd.AddCommand(impQuestionCmd)
 

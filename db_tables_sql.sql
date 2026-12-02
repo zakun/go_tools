@@ -89,12 +89,65 @@ CREATE TABLE `question` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='题库题目';
 
 
+-- ------------------------------------------------------------
+-- 5. x_question：题库题目的临时处理表
+--    用途：存放需要做批量清洗/比对/改写的临时数据（如 x-question 命令
+--          处理题干 title、回查答案等），不是业务主表，可随时清空重建。
+--    与 question 结构基本一致，但不保留 question 列，题干只用下面 3 个字段承载：
+--      question_id  ← question.id
+--      title        ← question.question（清洗后的题干也写这里）
+--      origin_title ← question.question（原始题干，供反复清洗时取基准）
+--    注意：`option`、`from`、`type`、`status`、`analyze` 为保留字，须加反引号。
+-- ------------------------------------------------------------
+CREATE TABLE `x_question` (
+  `id`           bigint unsigned NOT NULL AUTO_INCREMENT,
+  `question_id`  bigint unsigned NULL                COMMENT '源题目 id(冗余 question.id)',
+  `subject_key`  varchar(64)     NOT NULL DEFAULT '' COMMENT '科目标识，对应 subject.key',
+  `type`         tinyint         NOT NULL DEFAULT 0  COMMENT '题型:1单选 2多选 3判断 5填空',
+  `title`        text            NULL                COMMENT '题干(冗余字段,取自question)',
+  `origin_title` text            NULL                COMMENT '原题干(冗余 question.question)',
+  `content`      text            NULL                COMMENT '题干正文',
+  `option`       text            NULL                COMMENT '选项文本(多选用\n分隔,判断题用|分隔)',
+  `option_num`   tinyint         NOT NULL DEFAULT 0  COMMENT '选项数量',
+  `options`      text            NULL                COMMENT '选项 JSON,如 [{"k":"A","c":"..."}]',
+  `answer`       varchar(255)    NOT NULL DEFAULT '' COMMENT '答案 JSON,如 ["A","B"] / ["t"]',
+  `result`       varchar(64)     NOT NULL DEFAULT '' COMMENT '答案序号,如 1,2',
+  `analysis`     text            NULL                COMMENT '解析',
+  `analyze`      text            NULL                COMMENT '解析(冗余字段,与模型一致)',
+  `status`       tinyint         NOT NULL DEFAULT 1  COMMENT '状态',
+  `uid`          int             NOT NULL DEFAULT 0  COMMENT '创建人 uid',
+  `q_type`       smallint        NOT NULL DEFAULT 0  COMMENT '题库题型 id:33单选 34多选 28判断',
+  `addtime`      bigint          NOT NULL DEFAULT 0  COMMENT '创建时间(Unix 秒)',
+  `from`         varchar(32)     NOT NULL DEFAULT '' COMMENT '来源标识',
+  PRIMARY KEY (`id`),
+  KEY `idx_question_subject_key` (`subject_key`),
+  KEY `idx_question_q_type` (`q_type`),
+  KEY `idx_question_status` (`status`),
+  KEY `idx_question_uid` (`uid`),
+  KEY `idx_x_question_question_id` (`question_id`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_general_ci COMMENT='题库题目(临时数据处理)';
+
+
 -- ============================================================
 -- 附：已存在旧表时只补索引（按需执行，勿重复执行）
 -- ------------------------------------------------------------
 -- ALTER TABLE `subject`
 --   ADD UNIQUE KEY `uk_subject_key` (`key`),
 --   ADD KEY `idx_subject_name` (`name`);
+--
+-- x_question 旧表补冗余字段（2026-12-02，勿重复执行）
+-- ALTER TABLE `x_question`
+--   ADD COLUMN `title`        text NULL COMMENT '题干(冗余字段,取自question)'            AFTER `question`,
+--   ADD COLUMN `origin_title` text NULL COMMENT '原题干(冗余 question.question)'        AFTER `title`;
+-- ALTER TABLE `x_question`
+--   ADD COLUMN `question_id`  bigint unsigned NULL COMMENT '源题目 id(冗余 question.id)' AFTER `id`,
+--   ADD KEY `idx_x_question_question_id` (`question_id`);
+--
+-- x_question 去掉 question 列，题干改由 title / origin_title 承载（2026-12-02，勿重复执行）
+-- 执行前须确认无数据丢失：
+--   SELECT COUNT(*) FROM `x_question`
+--    WHERE NOT (`question` <=> `title`) OR NOT (`question` <=> `origin_title`);  -- 应为 0
+-- ALTER TABLE `x_question` DROP COLUMN `question`;
 --
 -- 科目初始化数据见同目录 subject_init.sql
 -- ============================================================

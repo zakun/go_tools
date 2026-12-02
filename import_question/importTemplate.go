@@ -246,6 +246,23 @@ func BatchInsertData(qs []models.Question, size int, dbName string) (int64, erro
 	return result.RowsAffected, nil
 }
 
+// CountImported 统计「同一 uid + 同一来源」的旧题条数，供 dry-run 预览「正式导入会删掉多少条」。
+func CountImported(dbName string, uid int, source string) (int64, error) {
+	if source == "" {
+		return 0, errors.New("统计旧题时来源(from)不能为空")
+	}
+
+	db := database.Db(dbName)
+
+	var n int64
+	err := db.Table("question").Where("`uid` = ? AND `from` = ?", uid, source).Count(&n).Error
+	if err != nil {
+		return 0, fmt.Errorf("统计旧题失败(uid=%d, from=%s): %w", uid, source, err)
+	}
+
+	return n, nil
+}
+
 // DeleteImported 删除「同一 uid + 同一来源」的旧题，用于同一批数据反复导入时覆盖上一次结果。
 // 注意：只按 uid + from 过滤，不区分科目，调用前请确认这两个值的组合能唯一标识一批导入数据。
 func DeleteImported(dbName string, uid int, source string) (int64, error) {
