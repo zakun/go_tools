@@ -1,8 +1,8 @@
 /*
  * @Author: qizk qizk@mail.open.com.cn
  * @Date: 2024-09-18 16:11:12
- * @LastEditors: qizk qizk@mail.open.com.cn
- * @LastEditTime: 2024-10-17 10:13:34
+ * @LastEditors: qizk qizk@lenovo.home.cn
+ * @LastEditTime: 2026-12-02 11:14:22
  * @FilePath: \zk_tools\cmd\zkTest.go
  * @Description: 这是默认设置,请设置`customMade`, 打开koroFileHeader查看配置 进行设置: https://github.com/OBKoro1/koro1FileHeader/wiki/%E9%85%8D%E7%BD%AE
  */
@@ -12,8 +12,6 @@ Copyright © 2024 NAME HERE <EMAIL ADDRESS>
 package cmd
 
 import (
-	"fmt"
-	"sync"
 	"zk/tools/logger"
 
 	"github.com/spf13/cobra"
@@ -22,19 +20,17 @@ import (
 var isTest bool
 var name string
 
-var echo string
-
 // zkTestCmd represents the zkTest command
 var zkTestCmd = &cobra.Command{
-	Use:   "zk-test [--name yourname | -t]",
-	Short: "test cmd for zk",
+	Use:   "demo-test [--name yourname | -t]",
+	Short: "test demo cmd",
 	Long:  ``,
 	RunE: func(cmd *cobra.Command, args []string) error {
-		fmt.Println("zkTest called")
+		logger.Info(">>> begin demo-test")
 
 		test()
 
-		logger.Info("final echo: %v", echo)
+		logger.Info(">>> end demo-test")
 		return nil
 	},
 }
@@ -58,18 +54,5 @@ func init() {
 
 func test() {
 
-	var once sync.Once
-	onceBody := func() {
-		fmt.Println("Only once")
-	}
-	done := make(chan bool)
-	for i := 0; i < 10; i++ {
-		go func() {
-			once.Do(onceBody)
-			done <- true
-		}()
-	}
-	for i := 0; i < 10; i++ {
-		<-done
-	}
+	logger.Info("=== demo-test called ===")
 }
