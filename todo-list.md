@@ -7,9 +7,9 @@
 
 | 状态 | 数量 | 条目 |
 |---|---|---|
-| `[x]` 已完成 | 9 | 1、2、3、4、5、7、12、18、19 |
+| `[x]` 已完成 | 11 | 1、2、3、4、5、7、8、12、16、18、19 |
 | `[~]` 部分完成 | 3 | 6、11、14 |
-| `[ ]` 待处理 | 7 | 8、9、10、13、15、16、17 |
+| `[ ]` 待处理 | 5 | 9、10、13、15、17 |
 
 ---
 
@@ -36,11 +36,9 @@
 
 | 项 | 说明 |
 |---|---|
-| **8. `config.Get` 签名** | 一行改动（`...any` → `...string`），消除隐藏 panic |
 | **13. `Replace` 规则表重复** | 两处维护同一批正则，改的时候容易漏 |
 | **11. 仓库剩余生成物** | 只剩 `db_tables_sql.sql`、`subject_init.sql` 是否入库待定 |
-| **16. 无用变量/demo 残留** | `CQuestion`、`zk-test` 的 `name`/`echo` |
-| **17. README 为空** | 新环境上手成本高：命令、`my.ini`、Excel 模板列说明都缺 |
+| **17. README 为空** | 清单状态已过时：`README.md` 实际已有 307 行内容，待你确认后改 `[x]` |
 | **15. 导入并发** | 当前串行足够跑 48 个文件（实测数秒），无性能压力，最后再说 |
 
 ---
@@ -111,9 +109,11 @@
 - 新增 `logger/log_test.go` 6 个用例：目录自动创建 + 双写、重复 Init 关旧句柄、并发写不串行、Close 幂等、目录不可建报错。
 - 未做：`-race` 本机缺 gcc 无法运行（`cgo: C compiler "gcc" not found`），并发安全目前靠单测的行完整性断言保障。
 
-### [ ] 8. 配置读取签名不安全
-- **位置**：`config/config.go` `func Get(key string, section ...any)`。
-- **动作**：改 `section ...string`，缺失 key/section 显式判断。
+### [x] 8. 配置读取签名不安全
+- 已完成：`config.Get(key string, section ...string)`，去掉 `section[0].(string)` 的运行期类型断言 panic。
+- 新增 `config.GetString(key, section ...string) (string, error)`：section 不存在、key 不存在、值为空都返回明确错误；
+  `database.connection` 的 5 个配置项改走它，缺配置时得到「读取数据库配置(db_x)失败: my.ini 缺少配置项」而不是驱动层的空串报错。
+- 新增 `config/config_test.go` 7 个用例：正常读取、缺失 key/section 返回空串（Get 不 panic）、缺段/缺 key/空值/多段均报错、DEFAULT 段读取。
 
 ### [ ] 9. FindAnswer 与事务连接不一致
 - **位置**：`xsearch/question.go` `Process` / `FindAnswer`。
@@ -157,9 +157,12 @@
 - **现状**：`WalkDir` 串行 + `CResult` 容量 1；`SetMaxOpenConns(20)`。实测 48 个文件数秒完成，暂无压力。
 - **动作**：确认有性能需求再做，届时同步调整连接池与 channel 容量。
 
-### [ ] 16. 无用变量与 demo 残留
-- **现状**：`processFile.go` 的 `CQuestion` 未使用；`cmd/zkTest.go` 的 `name`/`echo` 从未生效（`test()` 只是 `sync.Once` demo）。
-- **动作**：清理，或把 `zk-test` 标为 `Hidden`。
+### [x] 16. 无用变量与 demo 残留
+- 已完成：`processFile.go` 的 `CQuestion` 在早前改动中已删除（清单此前未同步）。
+- `cmd/toolsTest.go`（原 `zkTest.go`）重写：删掉从未生效的 `--name` / `-t`（`name`、`isTest` 两个变量）和空的 `test()` 包装，
+  命令改为真正的自检 `zk-test`：校验 `--db` 配置段存在、`Host/Port/Username/Password/Database` 五项齐全，
+  输出时密码脱敏为 `***`；命令标记 `Hidden: true`，不出现在 `tools --help` 的常用命令里。
+- 实测：`zk-test --db db_local` 输出一行配置摘要；`--db no_such` 返回 `my.ini 中不存在配置段 "no_such"` 并以 1 退出。
 
 ### [ ] 17. README 为空
 - **现状**：`README.md` 仅 10 字节。
@@ -175,5 +178,5 @@
 
 ## 一句话总结
 
-**3 → 4 → 6 → 5、`--dry-run`、单测（12）、日志（7）已完成**：`imp-question` 现在「能写、不重复写、写得对、出错不崩、写之前能演练，日志统一且不丢」。
+**3 → 4 → 6 → 5、`--dry-run`、单测（12）、日志（7）、配置签名（8）、demo 清理（16）已完成**：`imp-question` 现在「能写、不重复写、写得对、出错不崩、写之前能演练，日志统一且不丢」。
 下一步按 **10（模型）→ 9（事务一致性）** 推进，其余都是加固与打磨。

@@ -72,11 +72,32 @@ func Close() error {
 
 // connection 声明为变量，便于单测中替换实现
 var connection = func(name string) (*gorm.DB, error) {
-	port := config.Get("Port", name).String()
-	host := config.Get("Host", name).String()
-	username := config.Get("Username", name).String()
-	password := config.Get("Password", name).String()
-	database := config.Get("Database", name).String()
+	var (
+		port     string
+		host     string
+		username string
+		password string
+		database string
+	)
+
+	// 缺段/缺 key 直接返回明确错误，不再拿空串去连库
+	fields := []struct {
+		key string
+		dst *string
+	}{
+		{"Port", &port},
+		{"Host", &host},
+		{"Username", &username},
+		{"Password", &password},
+		{"Database", &database},
+	}
+	for _, f := range fields {
+		v, err := config.GetString(f.key, name)
+		if err != nil {
+			return nil, fmt.Errorf("读取数据库配置(%s)失败: %w", name, err)
+		}
+		*f.dst = v
+	}
 
 	dsn := fmt.Sprintf("%v:%v@tcp(%v:%v)/%v?charset=utf8&parseTime=True&loc=Local", username, password, host, port, database)
 
