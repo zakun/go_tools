@@ -89,65 +89,61 @@ func Process(isAnswer bool, dbName string) error {
 	return nil
 }
 
+// replaceRule 一条题干清洗规则：顺序敏感，按切片顺序依次执行
+type replaceRule struct {
+	pattern     string
+	replacement string
+	re          *regexp.Regexp
+}
+
+// replaceRules 是唯一一份规则表（原先是 sPattern 切片 + patterns map 两处维护同一批正则，改一处容易漏另一处）。
+//
+// 同时修正了原字符类的笔误：`[一|二|...]`、`[\s| |　]` 这类写法把 `|` 当成了字面量，
+// 会误删题干里的竖线；这里改为正确的字符类 / 非捕获分组。
+var replaceRules = buildReplaceRules([]struct{ pattern, replacement string }{
+	{`\r?\n`, ""},
+	{`^[一二三四五六七八九十]+、*`, ""},
+	{`（`, "("},
+	{`）`, ")"},
+	{`[“”]`, `"`},
+	{`[。．]`, "."},
+	{`：`, ":"},
+	{`；`, ";"},
+	{`，`, ","},
+	{`？`, "?"},
+	{`[\s\x{00a0}　]`, ""},
+	{`[_]+`, "_"},
+	{`[—]+`, "-"},
+	{`^[（(][\dA-Za-z]+[）)]`, ""},
+	{`^\d+\.`, ""},
+	{`^\.`, ""},
+	{`\(每小题\d+分,共\d+分\)`, ""},
+	{`\(每小题\d+分\)`, ""},
+	{`\(每题\d+分\)`, ""},
+	{`^阅读理解:(?:选择|填空|判断|多选|简答|问答|简述)+题`, "阅读理解:"},
+	{`[.()?_\-:]+$`, ""},
+})
+
+func buildReplaceRules(raw []struct{ pattern, replacement string }) []replaceRule {
+	rules := make([]replaceRule, 0, len(raw))
+	for _, r := range raw {
+		rules = append(rules, replaceRule{
+			pattern:     r.pattern,
+			replacement: r.replacement,
+			re:          regexp.MustCompile(r.pattern),
+		})
+	}
+
+	return rules
+}
+
 func Replace(title string) string {
-
-	sPattern := []string{
-		`\r?\n`,
-		`^[一|二|三|四|五|六|七|八|九|十]+、*`,
-		`（`,
-		`）`,
-		`[“|”]`,
-		`[。|．]`,
-		`：`,
-		`；`,
-		`，`,
-		`？`,
-		`[\s| |　]`,
-		`[_]+`,
-		`[—]+`,
-		`^[（|\(][\d|A-Z|a-z]+[）|\)]`,
-		`^\d+\.`,
-		`^\.`,
-		`\(每小题\d+分,共\d+分\)`,
-		`\(每小题\d+分\)`,
-		`\(每题\d+分\)`,
-		`^阅读理解:[选择|填空|判断|多选|简答|问答|简述]+题`,
-		`[\.\(\)|\.|\(\)\.|\?|_|-|:]+$`,
-	}
-
-	patterns := map[string]string{
-		`\r?\n`: "",
-		`^[一|二|三|四|五|六|七|八|九|十]+、*`: "",
-		`（`:                          "(",
-		`）`:                          ")",
-		`[“|”]`:                      "\"",
-		`[。|．]`:                      ".",
-		`：`:                          ":",
-		`；`:                          ";",
-		`，`:                          ",",
-		`？`:                          "?",
-		`[\s| |　]`:                   "",
-		`[_]+`:                       "_",
-		`[—]+`:                       "-",
-		`^[（|\(][\d|A-Z|a-z]+[）|\)]`: "",
-		`^\d+\.`:                     "",
-		`^\.`:                        "",
-		`\(每小题\d+分,共\d+分\)`:          "",
-		`\(每小题\d+分\)`:                "",
-		`\(每题\d+分\)`:                 "",
-		`^阅读理解:[选择|填空|判断|多选|简答|问答|简述]+题`: "阅读理解:",
-		`[\.\(\)|\.|\(\)\.|\?|_|-|:]+$`:  "",
-	}
-
-	for _, key := range sPattern {
-		reg := regexp.MustCompile(key)
-
-		title = reg.ReplaceAllString(title, patterns[key])
+	for _, rule := range replaceRules {
+		title = rule.re.ReplaceAllString(title, rule.replacement)
 	}
 
 	return title
 }
-
 func TrimHtmlTags(src string) string {
 	//将HTML标签全转换成小写
 	re, _ := regexp.Compile(`<[\S\s]+?>`)
