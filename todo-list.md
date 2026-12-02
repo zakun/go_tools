@@ -7,9 +7,9 @@
 
 | 状态 | 数量 | 条目 |
 |---|---|---|
-| `[x]` 已完成 | 12 | 1、2、3、4、5、7、8、12、13、16、18、19 |
-| `[~]` 部分完成 | 3 | 6、11、14 |
-| `[ ]` 待处理 | 4 | 9、10、15、17 |
+| `[x]` 已完成 | 15 | 1、2、3、4、5、7、8、10、11、12、13、16、17、18、19 |
+| `[~]` 部分完成 | 2 | 6、14 |
+| `[ ]` 待处理 | 2 | 9、15 |
 
 ---
 
@@ -29,15 +29,13 @@
 
 | 顺序 | 项 | 说明 |
 |---|---|---|
-| 5 | **10. 模型定义不完整** | 写库前确认 `question` 表字段映射、`analysis`/`analyze` 是否重复、`from` 保留字处理 |
-| 6 | **9. FindAnswer 与事务连接不一致** | `x-question` 回填答案时的数据一致性，属正确性问题 |
+| 5 | ~~10. 模型定义不完整~~ | 已完成：补 `TableName()`、17 字段显式列映射、自增主键；`analysis`/`analyze` 确认保留 |
+| 6 | **9. FindAnswer 与事务连接不一致** | 第二优先里仅剩的一项，属正确性问题 |
 
 ### 第三优先：可维护性，随时可做
 
 | 项 | 说明 |
 |---|---|
-| **11. 仓库剩余生成物** | 只剩 `db_tables_sql.sql`、`subject_init.sql` 是否入库待定 |
-| **17. README 为空** | 清单状态已过时：`README.md` 实际已有 307 行内容，待你确认后改 `[x]` |
 | **15. 导入并发** | 当前串行足够跑 48 个文件（实测数秒），无性能压力，最后再说 |
 
 ---
@@ -120,14 +118,21 @@
 - **影响**：不会死锁（不同表 + RR 下普通 SELECT 不加锁）。
 - **动作**：`FindAnswer(tx *gorm.DB, q Question)`；需评估 batch size（当前 1000）与事务时长。
 
-### [ ] 10. 模型定义不完整
+### [x] 10. 模型定义不完整
 - **位置**：`models/question.go`
-- **现状**：无 `TableName()`、无 `gorm.Model`；`ComeFrom` 映射保留字 `from`；`analysis` / `analyze` 两列重复存在。
-- **动作**：补 `TableName()`；确认 `analyze` 去留；统一时间字段（`addtime` 存 Unix 秒与 `created_at` 风格不一）。
+- **已完成**：补 `TableName()`；17 个字段逐字段显式声明 `gorm:"column:xxx"`，不再依赖 GORM 默认命名策略；
+  `Id` 改 `uint64` 并显式声明 `primaryKey;autoIncrement`（对应 `bigint unsigned`；原先未识别主键，INSERT 会带 `id=0`）。
+- **确认保留，不做改动**：`analysis` / `analyze` 为历史冗余双列，两列都在表内，按约定永久保留；
+  `addtime` 是 `bigint` 存的 Unix 秒，表内没有 `created_at`/`updated_at`/`deleted_at`，因此不嵌入 `gorm.Model`、也不改成 `time.Time`；
+  `from` 保留字继续用 `ComeFrom` + `column:from`。
+- **验证**：新增 `models/question_test.go`（表名、17 列一一对应、特殊列映射、主键类型、无 gorm.Model 字段）
+  与 `models/question_sql_test.go`（DryRun 生成 INSERT，零网络：16 列、不含 `id`、含 `analysis`/`analyze`/`from`）；
+  `go build ./...`、`go test ./...`、`go vet ./...` 全绿。
 
-### [~] 11. 仓库内容不干净
+### [x] 11. 仓库内容不干净
 - 已完成：`runtime/`、`*.exe`、`my.ini` 均移出版本库并推送；统一 LF。
-- 待确认：`db_tables_sql.sql`、`subject_init.sql` 属生成物，留着便于新环境建库灌数据，移除则依赖手工生成。
+- 生成物去向已定：`db_tables_sql.sql`、`subject_init.sql`、`x_question_insert_100.sql` 归档到 `init_sql/` 并保留在版本库，
+  新环境可直接建库灌初始数据；若以后要移出，再单独议。
 
 ### [x] 12. 测试覆盖不足
 - 已完成：新增 `import_question/importTemplate_test.go`（7 个用例）与 `xsearch/question_test.go`（2 个表驱动用例）。
@@ -171,9 +176,10 @@
   输出时密码脱敏为 `***`；命令标记 `Hidden: true`，不出现在 `tools --help` 的常用命令里。
 - 实测：`zk-test --db db_local` 输出一行配置摘要；`--db no_such` 返回 `my.ini 中不存在配置段 "no_such"` 并以 1 退出。
 
-### [ ] 17. README 为空
-- **现状**：`README.md` 仅 10 字节。
-- **动作**：补构建方式、命令列表（`imp-question` / `x-question` / `zk-test`）、`my.ini` 配置说明（指向 `my.example.ini`）、Excel 模板 15 列含义 —— 这是新人最容易卡住的地方。
+### [x] 17. README 为空
+- 已完成：`README.md` 已补到 300+ 行，含项目定位、命令列表（`imp-question` / `x-question`）、`my.ini` 配置与 `my.example.ini` 说明、
+  Excel 模板 15 列含义、日志与全局参数（`--log-dir`）、构建分发、测试覆盖、已知限制、目录速览。
+- `zk-test` 为隐藏自检命令，未列入常用命令，如需可补一行说明。
 
 ### [x] 18. `getDB(dbName)` 与 `sync.Once` 语义冲突
 - 已完成：去掉本包缓存，直接委托 `database.DbName(dbName)`（内部 `map` + 互斥锁）；`FindAnswer` 改为 `FindAnswer(q Question, dbName string)`。
@@ -185,5 +191,6 @@
 
 ## 一句话总结
 
-**3 → 4 → 6 → 5、`--dry-run`、单测（12）、日志（7）、配置签名（8）、demo 清理（16）已完成**：`imp-question` 现在「能写、不重复写、写得对、出错不崩、写之前能演练，日志统一且不丢」。
-下一步按 **10（模型）→ 9（事务一致性）** 推进，其余都是加固与打磨。
+**3 → 4 → 6 → 5、`--dry-run`、单测（12）、日志（7）、配置签名（8）、demo 清理（16）、模型定义（10）、规则表（13）、README（17）、仓库生成物（11）已完成**：`imp-question` 现在「能写、不重复写、写得对、出错不崩、写之前能演练，日志统一且不丢」。
+真正还剩的只有 **9（FindAnswer 事务一致性）**；**15（导入并发）** 明确无性能压力、暂不做；**6、14** 是硬编码与 `--subject` 的长尾。
+`analysis`/`analyze` 按约定永久保留，不再列为待办。

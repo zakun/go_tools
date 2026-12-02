@@ -275,14 +275,15 @@ go test ./...
 - `xlsx/basic_test.go`：坏行记录后继续解析、文件不存在返回文件级错误；
 - `import_question/importTemplate_test.go`：题型映射（单选/多选/判断）、选项拼接、答案与 Result 转换、空选项跳号、坏行拒绝；
 - `xsearch/question_test.go`：`TrimHtmlTags` 与 `Replace` 的表驱动用例；
-- `logger/log_test.go`：目录自动创建、屏幕与文件双写、重复 Init 关旧句柄、并发写不串行、Close 幂等、目录不可建时报错。
+- `logger/log_test.go`：目录自动创建、屏幕与文件双写、重复 Init 关旧句柄、并发写不串行、Close 幂等、目录不可建时报错；
+- `models/question_test.go` / `models/question_sql_test.go`：表名、17 列与建表语句一一对应、特殊列映射、自增主键类型，以及零网络 DryRun 校验 INSERT 列。
 
 ## 已知限制
 
 - 导题的列位置、题型映射、`q_type` 取值硬编码在 `import_question/importTemplate.go`，改 Excel 模板需要改代码。
 - 导入为串行遍历 + 单 channel，实测 48 个文件、约 1.1 万条约 11–13 秒，暂无并发需求。
 - `x-question` 的 `FindAnswer` 与批量更新使用不同连接，不在同一事务快照内，期间若有写入，答案可能新旧混杂。
-- `question` 表同时存在 `analysis` 与 `analyze` 两个历史冗余字段。
+- `question` 表同时存在 `analysis` 与 `analyze` 两个历史冗余字段，已确认按历史约定保留，不做字段精简；`models.Question` 的 17 个字段与表列一一对应，约束由 `models/question_test.go` 锁定。
 - 更细的优化项与进度见 `todo-list.md`。
 
 ## 目录速览
