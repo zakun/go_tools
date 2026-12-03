@@ -2,33 +2,36 @@
  * @Author: qizk qizk@mail.open.com.cn
  * @Date: 2024-08-29 16:22:14
  * @LastEditors: qizk qizk@lenovo.home.cn
- * @LastEditTime: 2026-12-01 21:55:00
+ * @LastEditTime: 2026-12-03 10:20:00
  * @FilePath: \helloworld\zds\question_process.go
  * @Description: 职导狮导题：按科目 Excel 导入题目，按 uid + from 覆盖上一次同批导入的数据
  */
 package import_question
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"path/filepath"
+	"runtime"
+	"sync"
 	"time"
 	"zk/tools/logger"
 )
 
-var (
-	CResult = make(chan FileData, 1)
-)
+// maxWorkers 解析并发上限：再多也没有收益，还会挤占数据库连接池
+const maxWorkers = 16
 
 // Options 导题参数
 type Options struct {
-	DBName string // my.ini 配置段名
-	Dir    string // 存放科目 Excel 的目录
-	Uid    int    // 写入 question.uid，同时作为旧题识别条件之一
-	Source string // 写入 question.from，同时作为旧题识别条件之一
-	Batch  int    // 分批写入条数
-	DryRun bool   // 只解析校验并报告，不删除旧题、不写入
+	DBName  string // my.ini 配置段名
+	Dir     string // 存放科目 Excel 的目录
+	Uid     int    // 写入 question.uid，同时作为旧题识别条件之一
+	Source  string // 写入 question.from，同时作为旧题识别条件之一
+	Batch   int    // 分批写入条数
+	DryRun  bool   // 只解析校验并报告，不删除旧题、不写入
+	Workers int    // 并行解析的文件数，默认 min(NumCPU, 8)
 }
 
 // 职导狮导题，导题前删除「同一 uid + 同一 from」的旧题
@@ -56,54 +59,107 @@ func (c CMD_ZDS_QSP) Run() error {
 	if opt.Batch <= 0 {
 		opt.Batch = 100
 	}
+	if opt.Workers <= 0 {
+		opt.Workers = defaultWorkers()
+	}
+	if opt.Workers > maxWorkers {
+		opt.Workers = maxWorkers
+	}
 	if opt.Source == "" {
 		return errors.New("来源(from)不能为空：它和 uid 一起决定哪些旧题会被覆盖")
 	}
 
 	starttime := time.Now()
 	logger.Info("===startime %v===", starttime.Format("2006-01-02 15:04:05"))
-	logger.Info("===db: %v, workdir: %v, uid: %v, from: %v, batch: %v===", opt.DBName, opt.Dir, opt.Uid, opt.Source, opt.Batch)
+	logger.Info("===db: %v, workdir: %v, uid: %v, from: %v, batch: %v, workers: %v===",
+		opt.DBName, opt.Dir, opt.Uid, opt.Source, opt.Batch, opt.Workers)
 
 	dryRun := opt.DryRun
 	if dryRun {
 		logger.Info("dry-run 模式：只解析并校验，不删除旧题、不写入 question 表")
 	}
 
+	// 解析并行、写库串行：
+	//   - 每个 .xlsx 的解析互不依赖，用 worker 池并行吃掉 IO/CPU；
+	//   - 写库（删旧题 + 分批插入）仍由主协程按到达顺序执行，避免并发写同一张表。
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	type job struct {
+		no   int
+		path string
+	}
+
+	jobs := make(chan job, opt.Workers)
+	results := make(chan FileData, opt.Workers)
 	walkErr := make(chan error, 1)
 
+	var (
+		wg       sync.WaitGroup
+		failMu   sync.Mutex
+		parseErr []string // 解析失败的文件（单个文件失败不终止整批，末尾汇总）
+	)
+
+	for i := 0; i < opt.Workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+
+			for j := range jobs {
+				qf := NewQuestionFile(j.path, opt.DBName, opt.Uid, opt.Source)
+				qf.SetFileNo(j.no)
+
+				info, err := qf.HandleFile()
+				if err != nil {
+					// 单个文件失败不终止派发：科目不存在、打不开、取不到工作表等
+					// 一律记为解析失败，记录后继续处理剩下的文件，末尾汇总。
+					logger.Error("解析失败 %v: %v", j.path, err)
+
+					failMu.Lock()
+					parseErr = append(parseErr, fmt.Sprintf("%v: %v", filepath.Base(j.path), err))
+					failMu.Unlock()
+
+					continue
+				}
+
+				select {
+				case results <- *info:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}()
+	}
+
+	// 生产者：只负责遍历与派发，不做解析
 	go func() {
-		defer close(CResult)
+		defer close(jobs)
 
 		no := 0
 		err := filepath.WalkDir(opt.Dir, func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return err
 			}
-
 			if filepath.Ext(path) != ".xlsx" {
 				return nil
 			}
 
 			no++
-			qf := NewQuestionFile(path, opt.DBName, opt.Uid, opt.Source)
-			qf.SetFileNo(no)
-
-			info, err := qf.HandleFile()
-			if err != nil {
-				if errors.Is(err, ErrSubjectNotExist) {
-					logger.Error("%v, file: %v", err, d.Name())
-					return nil
-				}
-				return err
+			select {
+			case jobs <- job{no: no, path: path}:
+				return nil
+			case <-ctx.Done():
+				return ctx.Err()
 			}
-
-			if info != nil {
-				CResult <- *info
-			}
-			return nil
 		})
 
 		walkErr <- err
+	}()
+
+	// 所有 worker 结束后关闭结果通道，主协程的 range 才会退出
+	go func() {
+		wg.Wait()
+		close(results)
 	}()
 
 	var (
@@ -125,7 +181,7 @@ func (c CMD_ZDS_QSP) Run() error {
 		}
 	}
 
-	for result := range CResult {
+	for result := range results {
 		totalRead += len(result.Data)
 
 		// 行级错误不中断，但必须让使用者看见：逐文件提示 + 末尾汇总
@@ -177,25 +233,46 @@ func (c CMD_ZDS_QSP) Run() error {
 	logger.Info("===endime %v===", endtime.Format("2006-01-02 15:04:05"))
 	logger.Info("===total cost: %v seconds===", endtime.Sub(starttime).Seconds())
 	if dryRun {
-		logger.Info("dry-run 合计 解析：%d, 预计写入：%d, 跳过行：%d, 失败文件：%d", totalRead, totalWritten, totalSkipped, len(failures))
+		logger.Info("dry-run 合计 解析：%d, 预计写入：%d, 跳过行：%d, 解析失败文件：%d, 写入失败文件：%d",
+			totalRead, totalWritten, totalSkipped, len(parseErr), len(failures))
 	} else {
-		logger.Info("===合计 解析：%d, 写入：%d, 跳过行：%d, 失败文件：%d===", totalRead, totalWritten, totalSkipped, len(failures))
+		logger.Info("===合计 解析：%d, 写入：%d, 跳过行：%d, 解析失败文件：%d, 写入失败文件：%d===",
+			totalRead, totalWritten, totalSkipped, len(parseErr), len(failures))
 	}
 	for _, s := range skipSamples {
 		logger.Info("===跳过示例: %v", s)
+	}
+	for _, s := range parseErr {
+		logger.Info("===解析失败示例: %v", s)
+	}
+
+	if err := <-walkErr; err != nil && !errors.Is(err, context.Canceled) {
+		return fmt.Errorf("遍历目录失败: %w", err)
 	}
 
 	if fatalErr != nil {
 		return fatalErr
 	}
 
-	if err := <-walkErr; err != nil {
-		return fmt.Errorf("遍历目录失败: %w", err)
-	}
-
 	if len(failures) > 0 {
 		return fmt.Errorf("%d 个文件写入失败，首个错误: %s", len(failures), failures[0])
 	}
 
+	if len(parseErr) > 0 {
+		return fmt.Errorf("%d 个文件解析失败，首个错误: %s", len(parseErr), parseErr[0])
+	}
+
 	return nil
+}
+
+func defaultWorkers() int {
+	n := runtime.NumCPU()
+	if n > 8 {
+		n = 8
+	}
+	if n < 1 {
+		n = 1
+	}
+
+	return n
 }

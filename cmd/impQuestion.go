@@ -28,6 +28,7 @@ var (
 	impSource string
 	impBatch  int
 	impDryRun bool
+	impWorker int
 )
 
 var impQuestionCmd = &cobra.Command{
@@ -58,12 +59,13 @@ uid 和 from 也是写入 question 表时每一行携带的值。`,
 		}
 
 		imp := import_question.NewCMD_ZDS_QSP("ZDS_IMP_QUESTION", import_question.Options{
-			DBName: impDB,
-			Dir:    impDir,
-			Uid:    impUid,
-			Source: impSource,
-			Batch:  impBatch,
-			DryRun: impDryRun,
+			DBName:  impDB,
+			Dir:     impDir,
+			Uid:     impUid,
+			Source:  impSource,
+			Batch:   impBatch,
+			DryRun:  impDryRun,
+			Workers: impWorker,
 		})
 
 		return imp.Run()
@@ -77,6 +79,7 @@ func init() {
 	impQuestionCmd.Flags().StringVar(&impSource, "from", "zk-20240902-imp", "写入 question.from 的值，同时作为旧题识别条件之一")
 	impQuestionCmd.Flags().IntVar(&impBatch, "batch", 100, "分批写入的每批条数")
 	impQuestionCmd.Flags().BoolVar(&impDryRun, "dry-run", false, "只解析并校验，报告将删除/写入多少条、哪些行有问题，不实际写库")
+	impQuestionCmd.Flags().IntVar(&impWorker, "workers", 0, "并行解析的文件数，0 表示自动（min(CPU 核数, 8)，上限 16）")
 
 	rootCmd.AddCommand(impQuestionCmd)
 

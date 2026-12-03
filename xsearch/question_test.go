@@ -64,7 +64,6 @@ func TestAnswerText(t *testing.T) {
 	}
 }
 
-
 func TestTrimHtmlTags(t *testing.T) {
 	cases := []struct {
 		name string
