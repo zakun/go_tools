@@ -168,15 +168,25 @@
 ### [~] 14. 缺少命令行参数
 - 已完成：`--db`（两命令）、`--dir`（`imp-question`，含存在性与目录校验）、`--uid` / `--from`（覆盖范围）、`--batch`（默认 100）、`--dry-run`。
 - `--dry-run` 语义：正常解析与科目校验（只读），跳过 `DeleteImported` 与 `BatchInsertData`；
-  开跑前用 `CountImported` 报告「正式导入将删除 N 条」，逐文件输出「解析 N / 预计写入 N」，末尾汇总「解析 / 预计写入 / 跳过行 / 失败文件」。
+  开跑前用 `CountImported` 报告「正式导入将删除 N 条」，逐文件输出「解析 N / 预计写入 N」，
+  末尾汇总「解析 / 预计写入 / 跳过行 / 解析失败文件 / 写入失败文件」。
 - 实测：48 个文件、解析 11079 条、预计写入 11079 条、跳过行 0，耗时约 3 秒；连续跑三次后 `uid=99, from=dry-run-test` 的待删除数仍为 0，确认未写库。
 - 仍缺：`--subject` 过滤。
 
 ### [x] 15. 导入并发与连接池
 - 已完成：`WalkDir` 生产者只做遍历派发，`--workers` 个 worker 并行解析（默认 `min(NumCPU, 8)`，上限 16），
-  主协程仍串行写库；`jobs` / `results` 两个通道容量都等于 workers，用 `context` 做失败取消，不会泄漏 goroutine 或死锁。
+  主协程仍串行写库；`jobs` / `results` 两个通道容量都等于 workers，
+  单文件失败只记录不取消（`context` 仅用于退出时收尾），不会泄漏 goroutine 或死锁。
 - 用于保护连接池：`SetMaxOpenConns(20)` 不变，workers 上限 16 留出主协程与其它查询的余量。
-- 实测（48 个文件 / 11079 条，dry-run 走同一解析链路）：workers 1 / 2 / 4 / 8 的内部耗时 **2.22 / 1.35 / 1.28 / 1.15 秒**。
+- 连接池参数一并收紧（`database/database.go`）：`MaxIdleConns` 5 → 10（不小于常用并发，少握手）、
+  `ConnMaxLifetime` 0 → 30m、新增 `ConnMaxIdleTime` 5m——原来「永不过期」会让 MySQL `wait_timeout`
+  掐断的空闲连接被继续使用，触发 `invalid connection`。
+- `--workers` 的取值规整抽成 `normalizeWorkers`：`<=0` → `min(NumCPU,8)`，`>16` → 16；新增 `processFile_test.go`
+  7 个用例（0/负数/1/4/16/17/64）。实测 `--workers 100` 日志打印 `workers: 16`、`--workers 0` 打印 `workers: 8`。
+- 失败取消只在「删旧题失败」这一条致命路径上触发：此时已不可能写库，`cancel()` 让排队中的文件别再白解析；
+  单文件解析失败不取消。
+- 实测（48 个文件 / 11079 条，dry-run 走同一解析链路）：workers 1 / 2 / 4 / 8 的内部耗时 **2.22 / 1.35 / 1.28 / 1.15 秒**；
+  连接池参数调整后同样条件 `--workers 8` 为 **0.95 秒**、`--workers 16` 为 **0.85 秒**（解析阶段已接近饱和）。
 - 真实写库仍是瓶颈：`--batch 100` 约 12 秒，`--batch 500` 4.46 秒、`--batch 1000` 4.19 秒——
   批大小对写库的影响远大于解析并发，默认值暂不动（100），需要时可显式调大。
 - 幂等复核：连续两次 `--uid 99 --from conc-test --workers 8`，第二次先删除 11079 条再写入 11079 条。

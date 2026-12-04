@@ -43,7 +43,7 @@ runtime/                   运行时目录（Excel 源文件、日志），不�
 ### 关键设计
 
 - **配置与库名解耦**：`my.ini` 里每个 `[db_xxx]` 段就是一套数据库连接，命令用 `--db <段名>` 选择，代码中不出现具体库名。`config.locate()` 会从当前工作目录向上查找 4 层 `my.ini`，因此在子目录或 `go test` 中也能加载。
-- **连接池按段名缓存**：`database.DbName(name)` 用 `map + sync.Mutex` 缓存每个配置段的 `*gorm.DB`，同一段只建一次连接；失败不缓存，下次调用会重试。连接池参数为 `MaxOpenConns=20`、`MaxIdleConns=5`、`ConnMaxLifetime=0`。
+- **连接池按段名缓存**：`database.DbName(name)` 用 `map + sync.Mutex` 缓存每个配置段的 `*gorm.DB`，同一段只建一次连接；失败不缓存，下次调用会重试。连接池参数为 `MaxOpenConns=20`、`MaxIdleConns=10`、`ConnMaxLifetime=30m`、`ConnMaxIdleTime=5m`（生命周期不能设 0，否则被 MySQL `wait_timeout` 掐断的空闲连接会继续被使用，报 `invalid connection`）。
 - **行级错误不中断**：`xlsx.Process` 只把「文件打不开 / 工作表读不到」当作文件级错误返回；单行格式问题记录到 `RowErrors` 后继续解析下一行，最后由导入流程逐文件提示并汇总。坏一行不会让整批 48 个文件白跑。
 - **覆盖式导入**：以 `uid + from` 作为一批数据的身份标识。导入前删除同 `uid + from` 的旧题，因此同一批数据可反复导入覆盖；换 `--uid` 或 `--from` 即为新批次，互不影响。删除动作延后到「确实有数据要写」时才执行一次，避免解析全失败却先清空旧数据。
 - **不滥用 panic**：业务错误一律向上返回；`common` 包刻意不提供「出错就 panic」的 helper。

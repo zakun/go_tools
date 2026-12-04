@@ -11,6 +11,7 @@ package database
 import (
 	"fmt"
 	"sync"
+	"time"
 
 	"zk/tools/config"
 
@@ -113,10 +114,14 @@ var connection = func(name string) (*gorm.DB, error) {
 	if err != nil {
 		return nil, fmt.Errorf("get sql.DB of %s failed: %w", name, err)
 	}
-	// 连接池参数，避免默认无限增长
+	// 连接池参数：上限与导入并发（--workers 上限 16）留出主协程余量，
+	// 空闲连接数不小于常用并发，避免每次查询都重新握手；
+	// 生命周期不能是 0（永不过期），否则 MySQL 侧 wait_timeout 掐断的长连接
+	// 会被继续使用，报 invalid connection。
 	sqlDB.SetMaxOpenConns(20)
-	sqlDB.SetMaxIdleConns(5)
-	sqlDB.SetConnMaxLifetime(0)
+	sqlDB.SetMaxIdleConns(10)
+	sqlDB.SetConnMaxLifetime(30 * time.Minute)
+	sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 
 	return conn, nil
 }

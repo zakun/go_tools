@@ -59,12 +59,7 @@ func (c CMD_ZDS_QSP) Run() error {
 	if opt.Batch <= 0 {
 		opt.Batch = 100
 	}
-	if opt.Workers <= 0 {
-		opt.Workers = defaultWorkers()
-	}
-	if opt.Workers > maxWorkers {
-		opt.Workers = maxWorkers
-	}
+	opt.Workers = normalizeWorkers(opt.Workers)
 	if opt.Source == "" {
 		return errors.New("来源(from)不能为空：它和 uid 一起决定哪些旧题会被覆盖")
 	}
@@ -202,6 +197,8 @@ func (c CMD_ZDS_QSP) Run() error {
 			if err != nil {
 				fatalErr = err
 				logger.Error("删除旧题失败，本次不再写入: %v", err)
+				// 已经不可能写库了，通知还在排队的文件别白解析
+				cancel()
 			} else {
 				deleted = true
 				logger.Info("已删除旧题 %d 条 (uid=%d, from=%s)", n, opt.Uid, opt.Source)
@@ -272,6 +269,19 @@ func defaultWorkers() int {
 	}
 	if n < 1 {
 		n = 1
+	}
+
+	return n
+}
+
+// normalizeWorkers 把 --workers 规整到有效区间：
+// 0 或负数表示自动（min(NumCPU, 8)），超过 maxWorkers 的上限一律压到 16。
+func normalizeWorkers(n int) int {
+	if n <= 0 {
+		n = defaultWorkers()
+	}
+	if n > maxWorkers {
+		n = maxWorkers
 	}
 
 	return n
