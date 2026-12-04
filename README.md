@@ -181,11 +181,14 @@ tools imp-question [flags]
 --batch int      分批写入条数，默认 100
 --dry-run        只解析校验并报告，不删旧题、不写库
 --workers int    并行解析的文件数，0 表示自动（min(CPU 核数, 8)，上限 16）
+--subject strings 只导入指定科目（按 .xlsx 文件名），可逗号分隔或重复传入
 ```
 
 要点：
 
 - `--from` 不能为空（否则可能误删其它来源的数据），命令会直接报错。
+- `--subject` 会先校验「文件存在 + 科目存在」，一个都没匹配到时**不做任何改动**直接报错退出；
+  此时删旧题也只删这些科目（`subject_key IN (...)`），不会把同批其它科目的旧题一起清掉。
 - 删除与插入不在同一事务内；单进程重复导入是幂等的，但不要并发跑两个导入进程。
 - 单个文件解析失败（科目不存在、打不开、内容损坏等）一律记录后继续处理剩余文件，
   全部跑完后汇总「解析失败文件：N」并以非 0 退出，同时打印首个错误。
@@ -280,6 +283,7 @@ go test ./...
 - `database/database_test.go`：同段连接只建一次、不同段各自缓存、建连失败不缓存；
 - `xlsx/basic_test.go`：坏行记录后继续解析、文件不存在返回文件级错误；
 - `import_question/importTemplate_test.go`：题型映射（单选/多选/判断）、选项拼接、答案与 Result 转换、空选项跳号、坏行拒绝；
+- `import_question/processFile_test.go`：`--workers` 规整（0/负数自动、超上限压到 16）、`--subject` 规整（逗号分隔、去空白、去重）；
 - `xsearch/question_test.go`：`TrimHtmlTags` 与 `Replace` 的表驱动用例；
 - `logger/log_test.go`：目录自动创建、屏幕与文件双写、重复 Init 关旧句柄、并发写不串行、Close 幂等、目录不可建时报错；
 - `models/question_test.go` / `models/question_sql_test.go`：表名、17 列与建表语句一一对应、特殊列映射、自增主键类型，以及零网络 DryRun 校验 INSERT 列。

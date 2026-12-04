@@ -16,6 +16,35 @@ func TestDefaultWorkers(t *testing.T) {
 	}
 }
 
+func TestNormalizeSubjects(t *testing.T) {
+	cases := []struct {
+		name string
+		in   []string
+		want []string
+	}{
+		{"空输入保持空", nil, []string{}},
+		{"单个科目", []string{"财务管理"}, []string{"财务管理"}},
+		{"逗号分隔", []string{"财务管理,跨境电子商务"}, []string{"财务管理", "跨境电子商务"}},
+		{"重复传入去重", []string{"财务管理", "财务管理"}, []string{"财务管理"}},
+		{"逗号与重复混合", []string{"A,B", "B", " C "}, []string{"A", "B", "C"}},
+		{"空白项被丢弃", []string{"", "  ", "A,"}, []string{"A"}},
+	}
+
+	for _, c := range cases {
+		got := normalizeSubjects(c.in)
+		if len(got) != len(c.want) {
+			t.Errorf("%s: normalizeSubjects(%v) = %v, want %v", c.name, c.in, got, c.want)
+			continue
+		}
+		for i := range got {
+			if got[i] != c.want[i] {
+				t.Errorf("%s: normalizeSubjects(%v) = %v, want %v", c.name, c.in, got, c.want)
+				break
+			}
+		}
+	}
+}
+
 func TestNormalizeWorkers(t *testing.T) {
 	auto := defaultWorkers()
 

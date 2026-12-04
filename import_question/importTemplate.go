@@ -247,16 +247,20 @@ func BatchInsertData(qs []models.Question, size int, dbName string) (int64, erro
 }
 
 // CountImported 统计「同一 uid + 同一来源」的旧题条数，供 dry-run 预览「正式导入会删掉多少条」。
-func CountImported(dbName string, uid int, source string) (int64, error) {
+// subjectKeys 非空时只统计这些科目（对应 --subject 过滤后的导入范围）。
+func CountImported(dbName string, uid int, source string, subjectKeys []string) (int64, error) {
 	if source == "" {
 		return 0, errors.New("统计旧题时来源(from)不能为空")
 	}
 
 	db := database.Db(dbName)
+	query := db.Table("question").Where("`uid` = ? AND `from` = ?", uid, source)
+	if len(subjectKeys) > 0 {
+		query = query.Where("`subject_key` IN ?", subjectKeys)
+	}
 
 	var n int64
-	err := db.Table("question").Where("`uid` = ? AND `from` = ?", uid, source).Count(&n).Error
-	if err != nil {
+	if err := query.Count(&n).Error; err != nil {
 		return 0, fmt.Errorf("统计旧题失败(uid=%d, from=%s): %w", uid, source, err)
 	}
 
@@ -264,8 +268,8 @@ func CountImported(dbName string, uid int, source string) (int64, error) {
 }
 
 // DeleteImported 删除「同一 uid + 同一来源」的旧题，用于同一批数据反复导入时覆盖上一次结果。
-// 注意：只按 uid + from 过滤，不区分科目，调用前请确认这两个值的组合能唯一标识一批导入数据。
-func DeleteImported(dbName string, uid int, source string) (int64, error) {
+// subjectKeys 非空时只删这些科目：只导入部分科目（--subject）时，不能把同批其它科目的旧题一起清掉。
+func DeleteImported(dbName string, uid int, source string, subjectKeys []string) (int64, error) {
 	if source == "" {
 		return 0, errors.New("删除旧题时来源(from)不能为空，否则可能误删其它数据")
 	}
@@ -273,7 +277,14 @@ func DeleteImported(dbName string, uid int, source string) (int64, error) {
 	db := database.Db(dbName)
 
 	// from 是 MySQL 保留字，必须加反引号
-	result := db.Exec("DELETE FROM `question` WHERE `uid` = ? AND `from` = ?", uid, source)
+	sql := "DELETE FROM `question` WHERE `uid` = ? AND `from` = ?"
+	args := []any{uid, source}
+	if len(subjectKeys) > 0 {
+		sql += " AND `subject_key` IN ?"
+		args = append(args, subjectKeys)
+	}
+
+	result := db.Exec(sql, args...)
 	if result.Error != nil {
 		return result.RowsAffected, fmt.Errorf("删除旧题失败(uid=%d, from=%s): %w", uid, source, result.Error)
 	}

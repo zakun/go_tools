@@ -13,8 +13,10 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync"
 	"time"
 	"zk/tools/logger"
@@ -25,13 +27,14 @@ const maxWorkers = 16
 
 // Options 导题参数
 type Options struct {
-	DBName  string // my.ini 配置段名
-	Dir     string // 存放科目 Excel 的目录
-	Uid     int    // 写入 question.uid，同时作为旧题识别条件之一
-	Source  string // 写入 question.from，同时作为旧题识别条件之一
-	Batch   int    // 分批写入条数
-	DryRun  bool   // 只解析校验并报告，不删除旧题、不写入
-	Workers int    // 并行解析的文件数，默认 min(NumCPU, 8)
+	DBName   string   // my.ini 配置段名
+	Dir      string   // 存放科目 Excel 的目录
+	Uid      int      // 写入 question.uid，同时作为旧题识别条件之一
+	Source   string   // 写入 question.from，同时作为旧题识别条件之一
+	Batch    int      // 分批写入条数
+	DryRun   bool     // 只解析校验并报告，不删除旧题、不写入
+	Workers  int      // 并行解析的文件数，默认 min(NumCPU, 8)
+	Subjects []string // 只导入这些科目（按 .xlsx 文件名），为空表示目录下全部导入
 }
 
 // 职导狮导题，导题前删除「同一 uid + 同一 from」的旧题
@@ -64,6 +67,39 @@ func (c CMD_ZDS_QSP) Run() error {
 		return errors.New("来源(from)不能为空：它和 uid 一起决定哪些旧题会被覆盖")
 	}
 
+	// --subject：先把「文件在不在、科目在不在」校验清楚，再决定删旧题的范围。
+	// 否则可能什么都没匹配上，却已经按 uid+from 把整批旧题删了。
+	subjects := normalizeSubjects(opt.Subjects)
+	var (
+		subjectSet  map[string]struct{}
+		subjectKeys []string
+	)
+	if len(subjects) > 0 {
+		subjectSet = make(map[string]struct{}, len(subjects))
+		for _, name := range subjects {
+			path := filepath.Join(opt.Dir, name+".xlsx")
+			info, err := os.Stat(path)
+			if err != nil || info.IsDir() {
+				logger.Error("--subject 指定的科目没有对应文件，跳过该科目: %v", path)
+				continue
+			}
+
+			key, err := GetSubjectKey(path, opt.DBName)
+			if err != nil {
+				return fmt.Errorf("校验科目 %q 失败: %w", name, err)
+			}
+
+			subjectSet[name] = struct{}{}
+			subjectKeys = append(subjectKeys, key)
+		}
+
+		if len(subjectSet) == 0 {
+			return fmt.Errorf("--subject 指定的科目在 %s 下一个都没匹配到，未做任何改动", opt.Dir)
+		}
+
+		logger.Info("仅导入指定科目 %d 个: %v", len(subjectSet), subjects)
+	}
+
 	starttime := time.Now()
 	logger.Info("===startime %v===", starttime.Format("2006-01-02 15:04:05"))
 	logger.Info("===db: %v, workdir: %v, uid: %v, from: %v, batch: %v, workers: %v===",
@@ -94,6 +130,9 @@ func (c CMD_ZDS_QSP) Run() error {
 		failMu   sync.Mutex
 		parseErr []string // 解析失败的文件（单个文件失败不终止整批，末尾汇总）
 	)
+
+	skippedByFilter := 0 // 被 --subject 过滤掉的文件数，只在生产者 goroutine 里自增
+	dispatched := 0      // 实际派发的文件数，同上
 
 	for i := 0; i < opt.Workers; i++ {
 		wg.Add(1)
@@ -135,13 +174,21 @@ func (c CMD_ZDS_QSP) Run() error {
 			if err != nil {
 				return err
 			}
-			if filepath.Ext(path) != ".xlsx" {
+			if filepath.Ext(path) != ".xlsx" || d.IsDir() {
 				return nil
+			}
+			if subjectSet != nil {
+				name := strings.TrimSuffix(filepath.Base(path), ".xlsx")
+				if _, ok := subjectSet[name]; !ok {
+					skippedByFilter++
+					return nil
+				}
 			}
 
 			no++
 			select {
 			case jobs <- job{no: no, path: path}:
+				dispatched++
 				return nil
 			case <-ctx.Done():
 				return ctx.Err()
@@ -169,7 +216,7 @@ func (c CMD_ZDS_QSP) Run() error {
 
 	// dry-run：写库动作全部跳过，但先把「会被删掉多少旧题」查出来告诉使用者
 	if dryRun {
-		if n, err := CountImported(opt.DBName, opt.Uid, opt.Source); err != nil {
+		if n, err := CountImported(opt.DBName, opt.Uid, opt.Source, subjectKeys); err != nil {
 			logger.Error("dry-run 统计待删除旧题失败（仅提示，不影响解析）: %v", err)
 		} else {
 			logger.Info("dry-run: 正式导入将删除旧题 %d 条 (uid=%d, from=%s)", n, opt.Uid, opt.Source)
@@ -193,7 +240,7 @@ func (c CMD_ZDS_QSP) Run() error {
 
 		// 解析全部失败时不删旧数据：确实有数据要写时才删一次
 		if !dryRun && !deleted && fatalErr == nil {
-			n, err := DeleteImported(opt.DBName, opt.Uid, opt.Source)
+			n, err := DeleteImported(opt.DBName, opt.Uid, opt.Source, subjectKeys)
 			if err != nil {
 				fatalErr = err
 				logger.Error("删除旧题失败，本次不再写入: %v", err)
@@ -247,6 +294,10 @@ func (c CMD_ZDS_QSP) Run() error {
 		return fmt.Errorf("遍历目录失败: %w", err)
 	}
 
+	if subjectSet != nil {
+		logger.Info("--subject 过滤：实际处理 %d 个文件，跳过其它科目文件 %d 个", dispatched, skippedByFilter)
+	}
+
 	if fatalErr != nil {
 		return fatalErr
 	}
@@ -272,6 +323,28 @@ func defaultWorkers() int {
 	}
 
 	return n
+}
+
+// normalizeSubjects 去掉空白与重复项，「A, B」「A」「B」两种写法等价。
+func normalizeSubjects(in []string) []string {
+	seen := make(map[string]struct{}, len(in))
+	out := make([]string, 0, len(in))
+
+	for _, raw := range in {
+		for _, one := range strings.Split(raw, ",") {
+			name := strings.TrimSpace(one)
+			if name == "" {
+				continue
+			}
+			if _, ok := seen[name]; ok {
+				continue
+			}
+			seen[name] = struct{}{}
+			out = append(out, name)
+		}
+	}
+
+	return out
 }
 
 // normalizeWorkers 把 --workers 规整到有效区间：

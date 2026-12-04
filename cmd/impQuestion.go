@@ -22,13 +22,14 @@ import (
 
 // impQuestionCmd represents the impQuestion command
 var (
-	impDB     string
-	impDir    string
-	impUid    int
-	impSource string
-	impBatch  int
-	impDryRun bool
-	impWorker int
+	impDB      string
+	impDir     string
+	impUid     int
+	impSource  string
+	impBatch   int
+	impDryRun  bool
+	impWorker  int
+	impSubject []string
 )
 
 var impQuestionCmd = &cobra.Command{
@@ -59,13 +60,14 @@ uid 和 from 也是写入 question 表时每一行携带的值。`,
 		}
 
 		imp := import_question.NewCMD_ZDS_QSP("ZDS_IMP_QUESTION", import_question.Options{
-			DBName:  impDB,
-			Dir:     impDir,
-			Uid:     impUid,
-			Source:  impSource,
-			Batch:   impBatch,
-			DryRun:  impDryRun,
-			Workers: impWorker,
+			DBName:   impDB,
+			Dir:      impDir,
+			Uid:      impUid,
+			Source:   impSource,
+			Batch:    impBatch,
+			DryRun:   impDryRun,
+			Workers:  impWorker,
+			Subjects: impSubject,
 		})
 
 		return imp.Run()
@@ -80,6 +82,7 @@ func init() {
 	impQuestionCmd.Flags().IntVar(&impBatch, "batch", 100, "分批写入的每批条数")
 	impQuestionCmd.Flags().BoolVar(&impDryRun, "dry-run", false, "只解析并校验，报告将删除/写入多少条、哪些行有问题，不实际写库")
 	impQuestionCmd.Flags().IntVar(&impWorker, "workers", 0, "并行解析的文件数，0 表示自动（min(CPU 核数, 8)，上限 16）")
+	impQuestionCmd.Flags().StringSliceVar(&impSubject, "subject", nil, "只导入指定科目（按 .xlsx 文件名，可逗号分隔或重复传入）；删旧题也只删这些科目")
 
 	rootCmd.AddCommand(impQuestionCmd)
 
