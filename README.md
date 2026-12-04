@@ -290,7 +290,7 @@ go test ./...
 
 ## 已知限制
 
-- 导题的列位置、题型映射、`q_type` 取值硬编码在 `import_question/importTemplate.go`，改 Excel 模板需要改代码。
+- 导题的列位置、题型映射、`q_type` 取值硬编码在 `import_question/importTemplate.go`，改 Excel 模板需要改代码。这是有意保留的：导入模板是固定格式，不做配置化，模板若改版只改 `formatSingleQuestion`。
 - 导入的解析阶段已并行（`--workers`，默认 `min(CPU 核数, 8)`，上限 16）；写库仍串行。
   实测 48 个文件 1.1 万条：dry-run 解析由 2.2s 降到 1.15s；真实写库时瓶颈在 MySQL，
   `--batch 100` 约 12s，`--batch 500` / `1000` 约 4.2～4.5s（批量越大往返越少，但单次事务占用内存也越高）。
